@@ -10,8 +10,8 @@
     "test:coverage": "npm run test:coverage -w prompt-grimoire",
     "pretest:coverage": "npm run build && npm run typecheck -w prompt-grimoire",
     "prepare": "npm run build && npm run typecheck",
-    "lint": "oxlint .",
-    "lint:fix": "oxlint --fix .",
+    "lint": "oxlint --fix .",
+    "lint:check": "oxlint .",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check ."
   },
