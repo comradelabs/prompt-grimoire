@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  quality:
-    name: Format, Lint, Build, Typecheck & Test
+  check:
+    name: Check
     runs-on: ubuntu-latest
 
     steps:
