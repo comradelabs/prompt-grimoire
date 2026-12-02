@@ -1,0 +1,16 @@
+entry:
+  version: 1
+  name: Persona
+  variables:
+    context?: string
+    participants:
+      - name: string
+  template: |
+    {{#if context}}
+    {{context}}
+    {{else}}
+    No context
+    {{/if}}
+    {{#each participants}}
+    - {{name}}
+    {{/each}}

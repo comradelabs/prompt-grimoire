@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "rootDir": ".",
+    "allowArbitraryExtensions": true,
+    "rootDirs": [".", "./node_modules/.prompt-grimoire"]
+  },
+  "include": ["test", "src/**/*.d.ts"]
+}

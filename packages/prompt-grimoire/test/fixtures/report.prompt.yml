@@ -1,0 +1,55 @@
+report:
+  name: Team Report
+  version: 2
+  variables:
+    title: string
+    teams:
+      - name: string
+        members:
+          - name: string
+            active: boolean
+            score: number
+  template: |-
+    {{! Header comment }}
+    {{#each teams}}
+    {{#each members}}
+    {{#unless active}}inactive:{{/unless}}{{../../title}}/{{../name}}/{{name}}={{score}};
+    {{else}}
+    empty {{name}};
+    {{/each}}
+    {{else}}
+    no teams: {{title}}
+    {{/each}}
+
+optional:
+  name: Optional Fields
+  version: 1
+  variables:
+    label?: string
+    list?: []
+  template: '{{#if label}}{{label}}{{else}}none{{/if}}{{#each list}}:{{this}}{{/each}}'
+
+staticPrompt:
+  name: Static Greeting
+  version: 1
+  template: 'Hello, world!'
+
+class:
+  name: Reserved Export
+  version: 1
+  variables:
+    value: string
+  template: '{{value}}'
+
+helperNames:
+  name: Helper Name Variables
+  version: 1
+  variables:
+    log: string
+    lookup: string
+    with: string
+    each: string
+    meta:
+      tag: string
+    tags: [string]
+  template: '{{log}}|{{lookup}}|{{with}}|{{this.each}}|{{meta}}|{{tags}}'
