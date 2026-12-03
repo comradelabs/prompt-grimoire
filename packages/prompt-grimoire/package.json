@@ -3,6 +3,30 @@
   "version": "0.0.1",
   "description": "Typed YAML prompt templates with runtime validation",
   "license": "MIT",
+  "author": {
+    "name": "Andrei Piatrou",
+    "url": "https://github.com/ndt080"
+  },
+  "homepage": "https://github.com/comradelabs/prompt-grimoire#readme",
+  "bugs": {
+    "url": "https://github.com/comradelabs/prompt-grimoire/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/comradelabs/prompt-grimoire.git",
+    "directory": "packages/prompt-grimoire"
+  },
+  "keywords": [
+    "prompt",
+    "prompts",
+    "llm",
+    "yaml",
+    "handlebars",
+    "zod",
+    "typescript",
+    "unplugin",
+    "vite"
+  ],
   "bin": {
     "prompt-grimoire": "./bin/prompt-grimoire.js"
   },
