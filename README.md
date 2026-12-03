@@ -1,8 +1,23 @@
-# prompt-grimoire
+<div align="center">
 
-Import `.prompt.yml` and `.prompt.yaml` files directly as typed ES modules with build-time template precompilation and runtime input validation.
+<img src="https://raw.githubusercontent.com/comradelabs/prompt-grimoire/main/docs/banner.jpeg" width="100%" alt="Prompt Grimoire" />
 
-## Overview
+**Typed YAML prompt templates, precompiled at build time.**
+
+Import `.prompt.yml` and `.prompt.yaml` files directly as typed ES modules.
+Templates are checked and precompiled with Handlebars at build time, with lightweight runtime validation via Zod Mini.
+
+[![npm](https://img.shields.io/npm/v/prompt-grimoire?color=6b34db)](https://www.npmjs.com/package/prompt-grimoire)
+[![Release](https://img.shields.io/github/v/release/comradelabs/prompt-grimoire?label=release&color=6b34db)](https://github.com/comradelabs/prompt-grimoire/releases)
+[![License](https://img.shields.io/github/license/comradelabs/prompt-grimoire?color=6b34db)](https://github.com/comradelabs/prompt-grimoire/blob/main/LICENSE)
+[![CI](https://github.com/comradelabs/prompt-grimoire/actions/workflows/code-quality.yml/badge.svg?branch=main)](https://github.com/comradelabs/prompt-grimoire/actions/workflows/code-quality.yml)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.18-6b34db)](https://nodejs.org/)
+
+[Quick Start](#quick-start) · [Installation](#installation) · [Usage](#usage) · [Bundler Adapters](#bundler-adapters) · [CLI](#cli) · [Configuration](#configuration--options) · [Contributing](#contributing)
+
+</div>
+
+---
 
 `prompt-grimoire` lets you author prompts in YAML alongside a lightweight variable schema and import them straight into TypeScript or JavaScript as ready-to-call functions:
 
@@ -12,6 +27,8 @@ Import `.prompt.yml` and `.prompt.yaml` files directly as typed ES modules with 
 - **Runtime input validation** — validates arguments on every `render()` call with `zod/mini` and throws a `TypeError` prefixed with the template name (with the Zod error attached as `cause`).
 - **Isolated & unescaped rendering** — runs on a dedicated `Handlebars.create()` instance so host mutations cannot affect prompt output, and preserves text verbatim without HTML escaping.
 - **Multi-bundler support** — ships adapters for Vite, esbuild, Rolldown, Rollup, Webpack, Rspack, Rsbuild, Farm, and Bun, plus a CLI and programmatic generator API.
+
+---
 
 ## Installation
 
