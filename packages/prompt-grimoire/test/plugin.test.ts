@@ -1,175 +1,145 @@
 import { build as esbuild } from 'esbuild';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import esbuildPlugin from 'prompt-grimoire/esbuild';
+import rolldownPlugin from 'prompt-grimoire/rolldown';
+import vitePlugin from 'prompt-grimoire/vite';
 import { rolldown } from 'rolldown';
 import { build as viteBuild } from 'vite';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import esbuildPlugin from '@/esbuild';
 import { plugin } from '@/plugin';
-import rolldownPlugin from '@/rolldown';
-import vitePlugin from '@/vite';
 
-const GREETING_PROMPT = `
-greet:
-  name: Greeting
-  version: 1
-  variables:
-    who: string
-  template: 'Hello, {{who}}!'
-`;
+import { definePromptEntryMock, doImportModule, doWriteFile, doWritePromptFile, RUNTIME_ENTRY } from './mocks';
 
-const RUNTIME_ENTRY = fileURLToPath(new URL('../dist/runtime.js', import.meta.url));
+const ENTRY_SOURCE =
+  "import { greet } from './greet.prompt.yml';\nexport const run = (who: string) => greet.render({ who });\n";
 
-describe('bundler plugins', () => {
-  let root: string;
-
-  beforeEach(async () => {
-    root = await mkdtemp(path.join(tmpdir(), 'grimoire-plugin-'));
+describe('Plugin', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
   });
 
-  afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
+  it('should ship the renderer as browser-compatible ESM with only handlebars/runtime.js and zod/mini external', async () => {
+    const result = await esbuild({
+      entryPoints: [RUNTIME_ENTRY],
+      platform: 'browser',
+      format: 'esm',
+      bundle: true,
+      packages: 'external',
+      metafile: true,
+      write: false,
+    });
+    const imports = Object.values(result.metafile.outputs).flatMap((output) => output.imports);
+
+    expect(imports.map(({ path: specifier }) => specifier)).toEqual(['handlebars/runtime.js', 'zod/mini']);
   });
 
-  describe('vite plugin', () => {
-    it('should compile prompt YAML modules and write artifacts during a Vite build', async () => {
-      await mkdir(path.join(root, 'src'));
-      await writeFile(path.join(root, 'src/greet.prompt.yml'), GREETING_PROMPT);
-      await writeFile(
-        path.join(root, 'src/entry.ts'),
-        "import { greet } from './greet.prompt.yml';\nexport const run = (who: string) => greet.render({ who });\n",
-      );
+  it('should compile prompt YAML modules and write artifacts during a Vite build', async ({ tmpDir }) => {
+    await doWritePromptFile(tmpDir, 'src/greet.prompt.yml', {
+      greet: definePromptEntryMock({ name: 'Greeting', variables: { who: 'string' }, template: 'Hello, {{who}}!' }),
+    });
+    await doWriteFile(tmpDir, 'src/entry.ts', ENTRY_SOURCE);
 
-      await viteBuild({
-        root,
-        configFile: false,
-        logLevel: 'silent',
-        plugins: [vitePlugin({ outDir: 'generated' })],
-        resolve: {
-          alias: { 'prompt-grimoire/runtime': RUNTIME_ENTRY },
-        },
-        build: {
-          outDir: 'dist',
-          lib: {
-            entry: path.join(root, 'src/entry.ts'),
-            formats: ['es'],
-            fileName: () => 'bundle.mjs',
+    await viteBuild({
+      root: tmpDir,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [vitePlugin({ outDir: 'generated' })],
+      resolve: { alias: { 'prompt-grimoire/runtime': RUNTIME_ENTRY } },
+      build: {
+        outDir: 'dist',
+        lib: { entry: path.join(tmpDir, 'src/entry.ts'), formats: ['es'], fileName: () => 'bundle.mjs' },
+      },
+    });
+
+    const artifacts = await readdir(path.join(tmpDir, 'generated/src'));
+    expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
+
+    const built = await doImportModule<{ run: (who: string) => string }>(path.join(tmpDir, 'dist/bundle.mjs'));
+    expect(built.run('Vite')).toBe('Hello, Vite!');
+  });
+
+  it('should compile prompt YAML modules and write artifacts during an esbuild build', async ({ tmpDir }) => {
+    await doWritePromptFile(tmpDir, 'src/greet.prompt.yml', {
+      greet: definePromptEntryMock({ name: 'Greeting', variables: { who: 'string' }, template: 'Hello, {{who}}!' }),
+    });
+
+    await doWriteFile(tmpDir, 'src/entry.ts', ENTRY_SOURCE);
+
+    await esbuild({
+      absWorkingDir: tmpDir,
+      entryPoints: ['src/entry.ts'],
+      bundle: true,
+      format: 'esm',
+      outfile: 'dist/bundle.mjs',
+      plugins: [
+        esbuildPlugin({ outDir: 'generated' }),
+        {
+          name: 'resolve-runtime',
+          setup(build) {
+            build.onResolve({ filter: /^prompt-grimoire\/runtime$/ }, () => ({ path: RUNTIME_ENTRY }));
           },
         },
-      });
-
-      const artifacts = await readdir(path.join(root, 'generated/src'));
-      expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
-
-      const built = (await import(pathToFileURL(path.join(root, 'dist/bundle.mjs')).href)) as {
-        run: (who: string) => string;
-      };
-      expect(built.run('Vite')).toBe('Hello, Vite!');
+      ],
     });
+
+    const artifacts = await readdir(path.join(tmpDir, 'generated/src'));
+    expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
+
+    const built = await doImportModule<{ run: (who: string) => string }>(path.join(tmpDir, 'dist/bundle.mjs'));
+    expect(built.run('esbuild')).toBe('Hello, esbuild!');
   });
 
-  describe('esbuild plugin', () => {
-    it('should compile prompt YAML modules and write artifacts during an esbuild build', async () => {
-      await mkdir(path.join(root, 'src'));
-      await writeFile(path.join(root, 'src/greet.prompt.yml'), GREETING_PROMPT);
-      await writeFile(
-        path.join(root, 'src/entry.ts'),
-        "import { greet } from './greet.prompt.yml';\nexport const run = (who: string) => greet.render({ who });\n",
-      );
-
-      await esbuild({
-        absWorkingDir: root,
-        entryPoints: ['src/entry.ts'],
-        bundle: true,
-        format: 'esm',
-        outfile: 'dist/bundle.mjs',
-        plugins: [
-          esbuildPlugin({ outDir: 'generated' }),
-          {
-            name: 'resolve-runtime',
-            setup(build) {
-              build.onResolve({ filter: /^prompt-grimoire\/runtime$/ }, () => ({
-                path: RUNTIME_ENTRY,
-              }));
-            },
-          },
-        ],
-      });
-
-      const artifacts = await readdir(path.join(root, 'generated/src'));
-      expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
-
-      const built = (await import(pathToFileURL(path.join(root, 'dist/bundle.mjs')).href)) as {
-        run: (who: string) => string;
-      };
-      expect(built.run('esbuild')).toBe('Hello, esbuild!');
+  it('should compile prompt YAML modules and write artifacts during a Rolldown build', async ({ tmpDir }) => {
+    await doWritePromptFile(tmpDir, 'src/greet.prompt.yml', {
+      greet: definePromptEntryMock({ name: 'Greeting', variables: { who: 'string' }, template: 'Hello, {{who}}!' }),
     });
+
+    await doWriteFile(tmpDir, 'src/entry.ts', ENTRY_SOURCE);
+
+    const bundle = await rolldown({
+      cwd: tmpDir,
+      input: 'src/entry.ts',
+      resolve: { alias: { 'prompt-grimoire/runtime': RUNTIME_ENTRY } },
+      plugins: [rolldownPlugin({ outDir: 'generated' })],
+    });
+
+    try {
+      await bundle.write({ file: path.join(tmpDir, 'dist/bundle.mjs'), format: 'es' });
+    } finally {
+      await bundle.close();
+    }
+
+    const artifacts = await readdir(path.join(tmpDir, 'generated/src'));
+    expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
+
+    const built = await doImportModule<{ run: (who: string) => string }>(path.join(tmpDir, 'dist/bundle.mjs'));
+    expect(built.run('Rolldown')).toBe('Hello, Rolldown!');
   });
 
-  describe('rolldown plugin', () => {
-    it('should compile prompt YAML modules and write artifacts during a Rolldown build', async () => {
-      await mkdir(path.join(root, 'src'));
-      await writeFile(path.join(root, 'src/greet.prompt.yml'), GREETING_PROMPT);
-      await writeFile(
-        path.join(root, 'src/entry.ts'),
-        "import { greet } from './greet.prompt.yml';\nexport const run = (who: string) => greet.render({ who });\n",
-      );
-
-      const bundle = await rolldown({
-        cwd: root,
-        input: 'src/entry.ts',
-        resolve: {
-          alias: {
-            'prompt-grimoire/runtime': RUNTIME_ENTRY,
-          },
-        },
-        plugins: [rolldownPlugin({ outDir: 'generated' })],
-      });
-
-      try {
-        await bundle.write({
-          file: path.join(root, 'dist/bundle.mjs'),
-          format: 'es',
-        });
-      } finally {
-        await bundle.close();
-      }
-
-      const artifacts = await readdir(path.join(root, 'generated/src'));
-      expect(artifacts.sort()).toEqual(['greet.prompt.d.yml.ts', 'greet.prompt.yml.mjs']);
-
-      const built = (await import(pathToFileURL(path.join(root, 'dist/bundle.mjs')).href)) as {
-        run: (who: string) => string;
-      };
-      expect(built.run('Rolldown')).toBe('Hello, Rolldown!');
+  it('should match prompt files via loadInclude, skip non-matching files, and register watch files on load', async ({
+    tmpDir,
+  }) => {
+    const promptFile = await doWritePromptFile(tmpDir, 'greet.prompt.yml', {
+      greet: definePromptEntryMock({ name: 'Greeting', variables: { who: 'string' }, template: 'Hello, {{who}}!' }),
     });
-  });
+    const unrelatedFile = await doWriteFile(tmpDir, 'notes.txt', 'plain text');
 
-  describe('unplugin hooks', () => {
-    it('should match prompt files via loadInclude, skip non-matching files, and register watch files on load', async () => {
-      const promptFile = path.join(root, 'greet.prompt.yml');
-      const unrelatedFile = path.join(root, 'notes.txt');
-      await writeFile(promptFile, GREETING_PROMPT);
-      await writeFile(unrelatedFile, 'plain text');
+    const hooks = plugin.raw({ root: tmpDir, outDir: 'generated' }, { framework: 'rollup', versions: {} });
+    const instance = Array.isArray(hooks) ? hooks[0] : hooks;
+    const addWatchFile = vi.fn();
 
-      const hooks = plugin.raw({ root, outDir: 'generated' }, { framework: 'rollup' });
-      const instance = Array.isArray(hooks) ? hooks[0] : hooks;
-      const addWatchFile = vi.fn();
+    expect(instance.loadInclude?.(promptFile)).toBe(true);
+    expect(instance.loadInclude?.(unrelatedFile)).toBe(false);
 
-      expect(instance.loadInclude?.(promptFile)).toBe(true);
-      expect(instance.loadInclude?.(unrelatedFile)).toBe(false);
+    const load = instance.load as (this: { addWatchFile: (id: string) => void }, id: string) => Promise<unknown>;
 
-      const load = instance.load as (this: { addWatchFile: (id: string) => void }, id: string) => Promise<unknown>;
+    expect(await load.call({ addWatchFile }, unrelatedFile)).toBeUndefined();
+    expect(addWatchFile).not.toHaveBeenCalled();
 
-      expect(await load.call({ addWatchFile }, unrelatedFile)).toBeUndefined();
-      expect(addWatchFile).not.toHaveBeenCalled();
-
-      const code = await load.call({ addWatchFile }, promptFile);
-      expect(addWatchFile).toHaveBeenCalledWith(promptFile);
-      expect(code).toContain("import { createTemplate } from 'prompt-grimoire/runtime';");
-    });
+    const code = await load.call({ addWatchFile }, promptFile);
+    expect(addWatchFile).toHaveBeenCalledWith(promptFile);
+    expect(code).toContain("import { createTemplate } from 'prompt-grimoire/runtime';");
   });
 });

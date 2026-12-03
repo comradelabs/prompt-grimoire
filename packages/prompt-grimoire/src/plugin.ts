@@ -26,6 +26,23 @@ export const plugin = createUnplugin<PromptOptions | undefined>((options) => {
         instance = generator(options, inputOptions.cwd);
       },
     },
+    webpack(compiler) {
+      instance = generator(options, compiler.context);
+    },
+    rspack(compiler) {
+      instance = generator(options, compiler.context);
+    },
+    rsbuild: {
+      setup(api) {
+        instance = generator(options, api.context.rootPath);
+      },
+    },
+    farm: {
+      configResolved(config) {
+        instance = generator(options, config.root);
+      },
+    },
+    bun: { loader: 'js' },
     loadInclude(id) {
       instance ??= generator(options);
       return instance.matches(id);

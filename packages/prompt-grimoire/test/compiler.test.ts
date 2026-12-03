@@ -1,44 +1,23 @@
 import { describe, expect, it } from 'vitest';
+import { stringify } from 'yaml';
+
+import type { CompileResult, PromptDocument } from '@/compiler';
 
 import { compile } from '@/compiler';
 
-const FILENAME = 'sample.prompt.yml';
+import { defineEmptyPromptEntryMock, definePromptDocumentMock, definePromptEntryMock } from './mocks';
 
-function buildYaml(
-  overrides: {
-    key?: string;
-    version?: string;
-    name?: string;
-    variables?: string | null;
-    template?: string;
-    extra?: string;
-  } = {},
-): string {
-  const key = overrides.key ?? 'entry';
-  const lines = [`${key}:`, `  version: ${overrides.version ?? '1'}`, `  name: ${overrides.name ?? 'Report'}`];
-
-  if (overrides.variables !== null) {
-    lines.push(
-      overrides.variables ?? ['  variables:', '    title: string', '    rows:', '      - id: number'].join('\n'),
-    );
-  }
-
-  lines.push(`  template: ${overrides.template ?? "'{{title}}'"}`);
-
-  if (overrides.extra) {
-    lines.push(overrides.extra);
-  }
-
-  return lines.join('\n');
+function doCompile(source: string | PromptDocument, filename = 'sample.prompt.yml'): CompileResult {
+  return compile(typeof source === 'string' ? source : stringify(source), filename);
 }
 
-describe('compiler', () => {
-  describe('document parsing', () => {
-    it('should reject malformed YAML syntax and preserve the filename prefix and cause', () => {
+describe('compile', () => {
+  describe('Document Parsing', () => {
+    it.concurrent('should reject malformed YAML syntax and preserve the filename prefix and cause', () => {
       let thrown: unknown;
 
       try {
-        compile('{ invalid yaml', FILENAME);
+        doCompile('{ invalid yaml');
       } catch (error) {
         thrown = error;
       }
@@ -48,83 +27,99 @@ describe('compiler', () => {
       expect((thrown as Error).cause).toBeDefined();
     });
 
-    it('should reject duplicate top-level YAML keys', () => {
+    it.concurrent('should reject duplicate top-level YAML keys', () => {
       const source = ['entry: null', 'entry: null'].join('\n');
-      expect(() => compile(source, FILENAME)).toThrow(/^sample\.prompt\.yml:/);
+      expect(() => doCompile(source)).toThrow(/^sample\.prompt\.yml:/);
     });
 
-    it('should reject non-object YAML roots (array, null, scalar)', () => {
-      expect(() => compile('[]', FILENAME)).toThrow(/^sample\.prompt\.yml:/);
-      expect(() => compile('null', FILENAME)).toThrow(/^sample\.prompt\.yml:/);
-      expect(() => compile('"just a string"', FILENAME)).toThrow(/^sample\.prompt\.yml:/);
+    it.concurrent('should reject non-object YAML roots (array, null, scalar)', () => {
+      expect(() => doCompile('[]')).toThrow(/^sample\.prompt\.yml:/);
+      expect(() => doCompile('null')).toThrow(/^sample\.prompt\.yml:/);
+      expect(() => doCompile('"just a string"')).toThrow(/^sample\.prompt\.yml:/);
     });
 
-    it('should reject an empty YAML document with no named templates', () => {
-      expect(() => compile('{}', FILENAME)).toThrow('sample.prompt.yml: Expected at least one named template');
+    it.concurrent('should reject an empty YAML document with no named templates', () => {
+      expect(() => doCompile('{}')).toThrow('sample.prompt.yml: Expected at least one named template');
     });
   });
 
-  describe('template entry validation', () => {
-    it('should reject invalid or reserved export names and report the offending key', () => {
-      expect(() => compile(buildYaml({ key: 'bad-name' }), FILENAME)).toThrow(
+  describe('Template Entry Validation', () => {
+    it.concurrent('should reject invalid or reserved export names and report the offending key', () => {
+      const invalidKey = { 'bad-name': definePromptEntryMock() };
+      const defaultKey = { default: definePromptEntryMock() };
+      const protoKey = { constructor: definePromptEntryMock() };
+
+      expect(() => doCompile(invalidKey)).toThrow(
         'sample.prompt.yml [bad-name]: Invalid template export name "bad-name"',
       );
-
-      expect(() => compile(buildYaml({ key: 'default' }), FILENAME)).toThrow(
+      expect(() => doCompile(defaultKey)).toThrow(
         'sample.prompt.yml [default]: Reserved template export name "default"',
       );
-
-      expect(() => compile(buildYaml({ key: 'constructor' }), FILENAME)).toThrow(
+      expect(() => doCompile(protoKey)).toThrow(
         'sample.prompt.yml [constructor]: Reserved template export name "constructor"',
       );
     });
 
-    it('should reject non-object template entries', () => {
-      const source = [buildYaml({ key: 'valid' }), 'broken: null'].join('\n');
-
-      expect(() => compile(source, FILENAME)).toThrow('sample.prompt.yml [broken]:');
+    it.concurrent('should reject non-object template entries', () => {
+      const doc = { valid: definePromptEntryMock(), broken: null };
+      expect(() => doCompile(doc)).toThrow('sample.prompt.yml [broken]:');
     });
 
-    it('should reject invalid version numbers', () => {
-      expect(() => compile(buildYaml({ version: '0' }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
-      expect(() => compile(buildYaml({ version: '1.5' }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
+    it.concurrent('should default version to 1 when omitted', () => {
+      const doc = definePromptDocumentMock({ entry: definePromptEntryMock({ version: undefined }) });
+
+      const result = doCompile(doc);
+
+      expect(result.code).toContain('"version":1');
+      expect(result.declaration).toContain('readonly version: 1;');
     });
 
-    it('should reject empty template names', () => {
-      expect(() => compile(buildYaml({ name: '""' }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
+    it.concurrent('should reject invalid version numbers', () => {
+      const zero = definePromptDocumentMock({ entry: definePromptEntryMock({ version: 0 }) });
+      const float = definePromptDocumentMock({ entry: definePromptEntryMock({ version: 1.5 }) });
+      const nullVersion = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), version: null } });
+
+      expect(() => doCompile(zero)).toThrow('sample.prompt.yml [entry]:');
+      expect(() => doCompile(float)).toThrow('sample.prompt.yml [entry]:');
+      expect(() => doCompile(nullVersion)).toThrow('sample.prompt.yml [entry]:');
     });
 
-    it('should reject unknown top-level fields on a template entry', () => {
-      expect(() => compile(buildYaml({ extra: '  typo: true' }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
+    it.concurrent('should reject empty template names', () => {
+      const doc = definePromptDocumentMock({ entry: definePromptEntryMock({ name: '' }) });
+      expect(() => doCompile(doc)).toThrow('sample.prompt.yml [entry]:');
     });
 
-    it('should reject non-string template bodies', () => {
-      expect(() => compile(buildYaml({ template: 'null' }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
+    it.concurrent('should reject unknown top-level fields on a template entry', () => {
+      const doc = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), typo: true } });
+      expect(() => doCompile(doc)).toThrow('sample.prompt.yml [entry]:');
     });
 
-    it('should reject non-object variables values', () => {
-      expect(() => compile(buildYaml({ variables: '  variables: []' }), FILENAME)).toThrow(
-        'sample.prompt.yml [entry]:',
-      );
-      expect(() => compile(buildYaml({ variables: '  variables: null' }), FILENAME)).toThrow(
-        'sample.prompt.yml [entry]:',
-      );
+    it.concurrent('should reject non-string template bodies', () => {
+      const doc = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), template: null } });
+      expect(() => doCompile(doc)).toThrow('sample.prompt.yml [entry]:');
     });
 
-    it('should allow omitting variables for static templates', () => {
-      const source = buildYaml({
-        variables: null,
-        template: "'Static prompt text'",
+    it.concurrent('should reject non-object variables values', () => {
+      const arrayVars = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), variables: [] } });
+      const nullVars = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), variables: null } });
+
+      expect(() => doCompile(arrayVars)).toThrow('sample.prompt.yml [entry]:');
+      expect(() => doCompile(nullVars)).toThrow('sample.prompt.yml [entry]:');
+    });
+
+    it.concurrent('should allow omitting variables for static templates', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: undefined, template: 'Static prompt text' }),
       });
 
-      const result = compile(source, FILENAME);
+      const result = doCompile(doc);
 
       expect(result.declaration).toContain('render(data?: Record<string, never>): string;');
     });
   });
 
-  describe('variable definitions', () => {
-    it('should accept shared non-cyclic YAML anchors across fields', () => {
+  describe('Variable Definitions', () => {
+    it.concurrent('should accept shared non-cyclic YAML anchors across fields', () => {
       const source = `
 entry:
   version: 1
@@ -136,12 +131,12 @@ entry:
   template: '{{author.name}} -> {{reviewer.name}}'
 `;
 
-      const { declaration } = compile(source, FILENAME);
+      const { declaration } = doCompile(source);
 
       expect(declaration).toContain('author: { name: string }; reviewer: { name: string }');
     });
 
-    it('should reject cyclic YAML anchors in variables', () => {
+    it.concurrent('should reject cyclic YAML anchors in variables', () => {
       const source = `
 entry:
   version: 1
@@ -152,10 +147,10 @@ entry:
   template: 'ok'
 `;
 
-      expect(() => compile(source, FILENAME)).toThrow('Circular variable definition at variables.node.next');
+      expect(() => doCompile(source)).toThrow('Circular variable definition at variables.node.next');
     });
 
-    it('should reject cyclic YAML anchors inside array shapes', () => {
+    it.concurrent('should reject cyclic YAML anchors inside array shapes', () => {
       const source = `
 entry:
   version: 1
@@ -166,209 +161,183 @@ entry:
   template: 'ok'
 `;
 
-      expect(() => compile(source, FILENAME)).toThrow('Circular variable definition at variables.items[]');
+      expect(() => doCompile(source)).toThrow('Circular variable definition at variables.items[]');
     });
 
-    it('should reject unsupported primitive names and null shapes', () => {
-      const nullShape = buildYaml({ variables: '  variables:\n    x: null' });
-      expect(() => compile(nullShape, FILENAME)).toThrow('Invalid variable shape at variables.x');
-
-      const unknownPrimitive = buildYaml({
-        variables: '  variables:\n    rows:\n      - id: integer',
+    it.concurrent('should reject unsupported primitive names and null shapes', () => {
+      const nullShape = definePromptDocumentMock({ entry: definePromptEntryMock({ variables: { x: null } }) });
+      const unknownPrimitive = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: { rows: [{ id: 'integer' }] } }),
       });
-      expect(() => compile(unknownPrimitive, FILENAME)).toThrow('Invalid variable shape at variables.rows[].id');
+
+      expect(() => doCompile(nullShape)).toThrow('Invalid variable shape at variables.x');
+      expect(() => doCompile(unknownPrimitive)).toThrow('Invalid variable shape at variables.rows[].id');
     });
 
-    it('should reject array definitions with more than one item shape', () => {
-      const source = buildYaml({
-        variables: '  variables:\n    x: [string, number]',
+    it.concurrent('should reject array definitions with more than one item shape', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: { x: ['string', 'number'] } }),
       });
 
-      expect(() => compile(source, FILENAME)).toThrow(
-        'Array variable at variables.x must declare at most one item shape',
-      );
+      expect(() => doCompile(doc)).toThrow('Array variable at variables.x must declare at most one item shape');
     });
 
-    it('should reject invalid, reserved, and duplicate field names with specific messages', () => {
-      const badName = buildYaml({
-        variables: '  variables:\n    bad-name: string',
+    it.concurrent('should reject invalid, reserved, and duplicate field names with specific messages', () => {
+      const badName = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: { 'bad-name': 'string' } }),
       });
-      expect(() => compile(badName, FILENAME)).toThrow('Invalid field name "bad-name" at variables.bad-name');
+      const protoName = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: { constructor: 'boolean' } }),
+      });
+      const thisName = definePromptDocumentMock({ entry: definePromptEntryMock({ variables: { this: 'string' } }) });
+      const duplicate = definePromptDocumentMock({
+        entry: definePromptEntryMock({ variables: { x: 'number', 'x?': 'string' } }),
+      });
 
-      const protoName = buildYaml({
-        variables: '  variables:\n    constructor: boolean',
-      });
-      expect(() => compile(protoName, FILENAME)).toThrow('Reserved field name "constructor" at variables.constructor');
-
-      const thisName = buildYaml({
-        variables: '  variables:\n    this: string',
-      });
-      expect(() => compile(thisName, FILENAME)).toThrow('Reserved field name "this" at variables.this');
-
-      const duplicate = buildYaml({
-        variables: '  variables:\n    x: number\n    x?: string',
-      });
-      expect(() => compile(duplicate, FILENAME)).toThrow('Duplicate field "x" at variables.x?');
+      expect(() => doCompile(badName)).toThrow('Invalid field name "bad-name" at variables.bad-name');
+      expect(() => doCompile(protoName)).toThrow('Reserved field name "constructor" at variables.constructor');
+      expect(() => doCompile(thisName)).toThrow('Reserved field name "this" at variables.this');
+      expect(() => doCompile(duplicate)).toThrow('Duplicate field "x" at variables.x?');
     });
   });
 
-  describe('template validation', () => {
-    it('should accept comments, if/else-if/else, unless, each, parent scopes, and object/array interpolation', () => {
-      const source = `
-entry:
-  version: 1
-  name: Full Features
-  variables:
-    title: string
-    flag: boolean
-    otherFlag: boolean
-    meta:
-      tag: string
-    rows:
-      - id: number
-    items: []
-  template: |-
-    {{! comment }}
-    {{#if flag}}
-      {{title}} {{meta}} {{rows}}
-    {{else if otherFlag}}
-      {{./title}}
-    {{else}}
-      fallback
-    {{/if}}
-    {{#unless flag}}off{{/unless}}
-    {{#each rows}}{{../title}}:{{id}}{{else}}{{title}}{{/each}}
-    {{#each items}}{{this}}{{/each}}
-`;
+  describe('Template Validation', () => {
+    it.concurrent('should accept comments, if/else-if/else, unless, each, parent scopes, and object/array interpolation', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          name: 'Full Features',
+          variables: {
+            title: 'string',
+            flag: 'boolean',
+            otherFlag: 'boolean',
+            meta: { tag: 'string' },
+            rows: [{ id: 'number' }],
+            items: [],
+          },
+          template: [
+            '{{! comment }}',
+            '{{#if flag}}{{title}} {{meta}} {{rows}}{{else if otherFlag}}{{./title}}{{else}}fallback{{/if}}',
+            '{{#unless flag}}off{{/unless}}',
+            '{{#each rows}}{{../title}}:{{id}}{{else}}{{title}}{{/each}}',
+            '{{#each items}}{{this}}{{/each}}',
+          ].join('\n'),
+        }),
+      });
 
-      expect(() => compile(source, FILENAME)).not.toThrow();
+      expect(() => doCompile(doc)).not.toThrow();
     });
 
-    it('should allow variables named after disabled Handlebars helpers and this.<helper> for block helpers', () => {
-      const source = `
-entry:
-  version: 1
-  name: Helper Collisions
-  variables:
-    log: string
-    lookup: string
-    with: string
-    if: string
-    each: string
-  template: '{{log}} {{lookup}} {{with}} {{this.if}} {{./each}}'
-`;
+    it.concurrent('should allow variables named after disabled Handlebars helpers and this.<helper> for block helpers', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          name: 'Helper Collisions',
+          variables: { log: 'string', lookup: 'string', with: 'string', if: 'string', each: 'string' },
+          template: '{{log}} {{lookup}} {{with}} {{this.if}} {{./each}}',
+        }),
+      });
 
-      expect(() => compile(source, FILENAME)).not.toThrow();
+      expect(() => doCompile(doc)).not.toThrow();
     });
 
-    it('should reject direct bare interpolation of active block helpers (if, unless, each)', () => {
-      const source = `
-entry:
-  version: 1
-  name: Bare Block Helper
-  variables:
-    each: string
-  template: '{{each}}'
-`;
+    it.concurrent('should reject direct bare interpolation of active block helpers (if, unless, each)', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          name: 'Bare Block Helper',
+          variables: { each: 'string' },
+          template: '{{each}}',
+        }),
+      });
 
-      expect(() => compile(source, FILENAME)).toThrow(
-        'Cannot interpolate helper name "each" directly; use "this.each"',
-      );
+      expect(() => doCompile(doc)).toThrow('Cannot interpolate helper name "each" directly; use "this.each"');
     });
 
-    it('should reject undeclared paths across root, primitives, loops, and else branches', () => {
-      expect(() => compile(buildYaml({ template: "'{{rows.id}}'" }), FILENAME)).toThrow('Undeclared path: rows.id');
+    it.concurrent('should reject undeclared paths across root, primitives, loops, and else branches', () => {
+      const invalidArrayField = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{rows.id}}' }) });
+      const invalidPrimitiveField = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{title.length}}' }),
+      });
+      const missingLoopField = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#each rows}}{{missing}}{{/each}}' }),
+      });
+      const invalidElseField = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#each rows}}{{else}}{{id}}{{/each}}' }),
+      });
 
-      expect(() => compile(buildYaml({ template: "'{{title.length}}'" }), FILENAME)).toThrow(
-        'Undeclared path: title.length',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#each rows}}{{missing}}{{/each}}'" }), FILENAME)).toThrow(
-        'Undeclared path: missing',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#each rows}}{{else}}{{id}}{{/each}}'" }), FILENAME)).toThrow(
-        'Undeclared path: id',
-      );
+      expect(() => doCompile(invalidArrayField)).toThrow('Undeclared path: rows.id');
+      expect(() => doCompile(invalidPrimitiveField)).toThrow('Undeclared path: title.length');
+      expect(() => doCompile(missingLoopField)).toThrow('Undeclared path: missing');
+      expect(() => doCompile(invalidElseField)).toThrow('Undeclared path: id');
     });
 
-    it('should reject paths that escape the root scope and @data variables', () => {
-      expect(() => compile(buildYaml({ template: "'{{../title}}'" }), FILENAME)).toThrow(
-        'Path escapes root scope: ../title',
-      );
+    it.concurrent('should reject paths that escape the root scope and @data variables', () => {
+      const escapedScope = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{../title}}' }) });
+      const dataVariable = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{@index}}' }) });
 
-      expect(() => compile(buildYaml({ template: "'{{@index}}'" }), FILENAME)).toThrow(
-        'Data variables are not supported: @index',
-      );
+      expect(() => doCompile(escapedScope)).toThrow('Path escapes root scope: ../title');
+      expect(() => doCompile(dataVariable)).toThrow('Data variables are not supported: @index');
     });
 
-    it('should reject using each on a non-array variable', () => {
-      expect(() => compile(buildYaml({ template: "'{{#each title}}{{this}}{{/each}}'" }), FILENAME)).toThrow(
-        'each requires an array',
-      );
+    it.concurrent('should reject using each on a non-array variable', () => {
+      const doc = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#each title}}{{this}}{{/each}}' }),
+      });
+
+      expect(() => doCompile(doc)).toThrow('each requires an array');
     });
 
-    it('should reject unsupported Handlebars constructs (partials, inline helpers, block params, unknown blocks)', () => {
-      expect(() => compile(buildYaml({ template: "'{{> partial}}'" }), FILENAME)).toThrow(
-        'Unsupported expression: PartialStatement',
-      );
+    it.concurrent('should reject unsupported Handlebars constructs (partials, inline helpers, block params, unknown blocks)', () => {
+      const partial = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{> partial}}' }) });
+      const inlineHelper = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{custom title}}' }) });
+      const unknownBlock = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#with title}}x{{/with}}' }),
+      });
+      const blockParams = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#each rows as |row|}}{{row}}{{/each}}' }),
+      });
 
-      expect(() => compile(buildYaml({ template: "'{{custom title}}'" }), FILENAME)).toThrow(
-        'Unsupported inline helper',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#with title}}x{{/with}}'" }), FILENAME)).toThrow(
-        'Unsupported block helper: with',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#each rows as |row|}}{{row}}{{/each}}'" }), FILENAME)).toThrow(
-        'Block parameters are not supported',
-      );
+      expect(() => doCompile(partial)).toThrow('Unsupported expression: PartialStatement');
+      expect(() => doCompile(inlineHelper)).toThrow('Unsupported inline helper');
+      expect(() => doCompile(unknownBlock)).toThrow('Unsupported block helper: with');
+      expect(() => doCompile(blockParams)).toThrow('Block parameters are not supported');
     });
 
-    it('should reject invalid block helper arguments, hash parameters, and non-path arguments', () => {
-      expect(() => compile(buildYaml({ template: "'{{#if}}x{{/if}}'" }), FILENAME)).toThrow(
-        'Block helper "if" requires exactly one argument',
-      );
+    it.concurrent('should reject invalid block helper arguments, hash parameters, and non-path arguments', () => {
+      const noArgs = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{#if}}x{{/if}}' }) });
+      const tooManyArgs = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#if title rows}}x{{/if}}' }),
+      });
+      const hashParam = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#if title includeZero=true}}x{{/if}}' }),
+      });
+      const booleanLiteral = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#if true}}x{{/if}}' }),
+      });
+      const subExpression = definePromptDocumentMock({
+        entry: definePromptEntryMock({ template: '{{#if (helper title)}}x{{/if}}' }),
+      });
 
-      expect(() => compile(buildYaml({ template: "'{{#if title rows}}x{{/if}}'" }), FILENAME)).toThrow(
-        'Block helper "if" requires exactly one argument',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#if title includeZero=true}}x{{/if}}'" }), FILENAME)).toThrow(
-        'Block helper "if" does not support hash parameters',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#if true}}x{{/if}}'" }), FILENAME)).toThrow(
-        'Unsupported path expression: BooleanLiteral',
-      );
-
-      expect(() => compile(buildYaml({ template: "'{{#if (helper title)}}x{{/if}}'" }), FILENAME)).toThrow(
-        'Unsupported path expression: SubExpression',
-      );
+      expect(() => doCompile(noArgs)).toThrow('Block helper "if" requires exactly one argument');
+      expect(() => doCompile(tooManyArgs)).toThrow('Block helper "if" requires exactly one argument');
+      expect(() => doCompile(hashParam)).toThrow('Block helper "if" does not support hash parameters');
+      expect(() => doCompile(booleanLiteral)).toThrow('Unsupported path expression: BooleanLiteral');
+      expect(() => doCompile(subExpression)).toThrow('Unsupported path expression: SubExpression');
     });
 
-    it('should wrap Handlebars syntax errors with the filename and template key', () => {
-      expect(() => compile(buildYaml({ template: "'{{#if title}}'" }), FILENAME)).toThrow('sample.prompt.yml [entry]:');
+    it.concurrent('should wrap Handlebars syntax errors with the filename and template key', () => {
+      const doc = definePromptDocumentMock({ entry: definePromptEntryMock({ template: '{{#if title}}' }) });
+
+      expect(() => doCompile(doc)).toThrow('sample.prompt.yml [entry]:');
     });
   });
 
-  describe('code and declaration emission', () => {
-    it('should emit ESM module code with named exports (including JS keywords) and default export', () => {
-      const source = `
-report:
-  version: 2
-  name: Report
-  variables:
-    title: string
-  template: '{{title}}'
-class:
-  version: 1
-  name: Keyword Export
-  template: 'ok'
-`;
+  describe('Code And Declaration Emission', () => {
+    it.concurrent('should emit ESM module code with named exports (including JS keywords) and default export', () => {
+      const doc = {
+        report: definePromptEntryMock({ version: 2, variables: { title: 'string' }, template: '{{title}}' }),
+        class: defineEmptyPromptEntryMock({ name: 'Keyword Export', variables: undefined, template: 'ok' }),
+      };
 
-      const { code } = compile(source, FILENAME);
+      const { code } = doCompile(doc);
 
       expect(code).toContain("import { createTemplate } from 'prompt-grimoire/runtime';");
       expect(code).toContain('export { t0 as report };');
@@ -376,30 +345,14 @@ class:
       expect(code).toContain('export default { report: t0, class: t1 };');
     });
 
-    it('should emit accurate TypeScript declarations for empty, optional, untyped array, and nested variables', () => {
-      const source = `
-empty:
-  version: 1
-  name: Empty
-  variables: {}
-  template: ''
-optional:
-  version: 1
-  name: Optional
-  variables:
-    items?: []
-  template: ''
-report:
-  version: 1
-  name: Report
-  variables:
-    title: string
-    rows:
-      - id: number
-  template: '{{title}}'
-`;
+    it.concurrent('should emit accurate TypeScript declarations for empty, optional, untyped array, and nested variables', () => {
+      const doc = {
+        empty: defineEmptyPromptEntryMock(),
+        optional: defineEmptyPromptEntryMock({ name: 'Optional', variables: { 'items?': [] } }),
+        report: definePromptEntryMock(),
+      };
 
-      const { declaration } = compile(source, FILENAME);
+      const { declaration } = doCompile(doc);
 
       expect(declaration).toContain('render(data?: Record<string, never>): string;');
       expect(declaration).toContain('render(data?: { items?: Array<unknown> | null }): string;');

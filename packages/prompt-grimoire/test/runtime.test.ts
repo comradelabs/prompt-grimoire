@@ -1,5 +1,5 @@
 import HandlebarsRuntime from 'handlebars/runtime.js';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import prompts, {
   helperNames,
@@ -9,8 +9,12 @@ import prompts, {
   staticPrompt,
 } from './fixtures/report.prompt.yml';
 
-describe('runtime', () => {
-  describe('type declarations', () => {
+describe('Runtime', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('Type Declarations', () => {
     it('should infer required nested variable types from YAML', () => {
       expectTypeOf(report.render).parameters.toEqualTypeOf<
         [
@@ -29,12 +33,11 @@ describe('runtime', () => {
       expectTypeOf(optional.render).parameters.toEqualTypeOf<
         [data?: { label?: string | null; list?: unknown[] | null }]
       >();
-
       expectTypeOf(staticPrompt.render).parameters.toEqualTypeOf<[data?: Record<string, never>]>();
     });
   });
 
-  describe('module exports and metadata', () => {
+  describe('Module Exports And Metadata', () => {
     it('should export the same prompt instances by name and through the default export', () => {
       expect(prompts.report).toBe(report);
       expect(prompts.optional).toBe(optional);
@@ -47,10 +50,11 @@ describe('runtime', () => {
       expect(report.version).toBe(2);
       expect(keywordExport.name).toBe('Reserved Export');
       expect(keywordExport.version).toBe(1);
+      expect(staticPrompt.version).toBe(1);
     });
   });
 
-  describe('rendering', () => {
+  describe('Rendering', () => {
     it('should render nested loops with parent scopes, unless blocks, comments, and unescaped text', () => {
       const output = report.render({
         title: '<R&D>',
@@ -71,6 +75,7 @@ describe('runtime', () => {
 
     it('should render the outer else branch when the top-level list is empty', () => {
       const output = report.render({ title: 'root', teams: [] });
+
       expect(output).toBe('no teams: root\n');
     });
 
@@ -97,31 +102,23 @@ describe('runtime', () => {
         meta: { tag: 'v1' },
         tags: ['a', 'b'],
       });
+
       expect(output).toBe('audit-entry|key-1|context|item|[object Object]|a,b');
     });
 
     it('should stay isolated from mutations to the global Handlebars runtime', () => {
-      const originalIf = (HandlebarsRuntime as unknown as { helpers: Record<string, unknown> }).helpers.if;
-
-      try {
-        (HandlebarsRuntime as unknown as { helpers: Record<string, unknown> }).helpers.if = () => 'hijacked';
-        expect(optional.render({ label: 'safe' })).toBe('safe');
-      } finally {
-        (HandlebarsRuntime as unknown as { helpers: Record<string, unknown> }).helpers.if = originalIf;
-      }
+      const helpers = (HandlebarsRuntime as unknown as { helpers: { if: () => string } }).helpers;
+      vi.spyOn(helpers, 'if').mockImplementation(() => 'hijacked');
+      expect(optional.render({ label: 'safe' })).toBe('safe');
     });
   });
 
-  describe('runtime input validation', () => {
-    function renderUntyped(data: unknown): string {
-      return report.render(data as never);
-    }
-
+  describe('Input Validation', () => {
     it('should throw a TypeError with the template name and Zod cause when required fields are missing', () => {
       let thrown: unknown;
 
       try {
-        renderUntyped({});
+        report.render({} as never);
       } catch (error) {
         thrown = error;
       }
@@ -132,33 +129,33 @@ describe('runtime', () => {
     });
 
     it('should reject non-object top-level inputs such as null and primitives', () => {
-      expect(() => renderUntyped(null)).toThrow(TypeError);
-      expect(() => renderUntyped('not-an-object')).toThrow(TypeError);
-      expect(() => renderUntyped(42)).toThrow(TypeError);
+      expect(() => report.render(null as never)).toThrow(TypeError);
+      expect(() => report.render('not-an-object' as never)).toThrow(TypeError);
+      expect(() => report.render(42 as never)).toThrow(TypeError);
     });
 
     it('should reject invalid array and nested field types before rendering', () => {
-      expect(() => renderUntyped({ title: 'ok', teams: {} })).toThrow(/Team Report:[\s\S]*teams/);
+      expect(() => report.render({ title: 'ok', teams: {} } as never)).toThrow(/Team Report:[\s\S]*teams/);
 
       expect(() =>
-        renderUntyped({
+        report.render({
           title: 'ok',
           teams: [{ name: 'A', members: [{ name: 'Ada', active: 'yes', score: 0 }] }],
-        }),
+        } as never),
       ).toThrow(/Team Report:[\s\S]*active/);
 
       expect(() =>
-        renderUntyped({
+        report.render({
           title: 'ok',
           teams: [{ name: 'A', members: [{ name: 'Ada', active: true, score: '1' }] }],
-        }),
+        } as never),
       ).toThrow(/Team Report:[\s\S]*score/);
 
       expect(() =>
-        renderUntyped({
+        report.render({
           title: 'ok',
           teams: [{ name: 'A', members: [{ name: 'Ada', active: true, score: Number.NaN }] }],
-        }),
+        } as never),
       ).toThrow(/Team Report:[\s\S]*score/);
     });
   });

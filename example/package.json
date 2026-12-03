@@ -7,14 +7,26 @@
     "typecheck": "prompt-grimoire generate && tsc --noEmit",
     "build:vite": "vite build",
     "build:esbuild": "node esbuild.config.ts",
-    "build:rolldown": "rolldown -c"
+    "build:rolldown": "rolldown -c",
+    "build:rollup": "node rollup.config.ts",
+    "build:webpack": "node webpack.config.ts",
+    "build:rspack": "node rspack.config.ts",
+    "build:rsbuild": "node rsbuild.config.ts",
+    "build:farm": "node farm.build.ts",
+    "build:bun": "bun bun.config.ts"
   },
   "dependencies": {
     "prompt-grimoire": "0.0.1"
   },
   "devDependencies": {
+    "@farmfe/core": "^2.0.1",
+    "@rsbuild/core": "^2.3.8",
+    "@rspack/core": "^2.3.6",
+    "bun-types-no-globals": "^1.4.5",
     "esbuild": "^0.28.2",
     "rolldown": "^1.3.4",
-    "vite": "^8.4.1"
+    "rollup": "^4.69.3",
+    "vite": "^8.4.1",
+    "webpack": "^5.113.0"
   }
 }

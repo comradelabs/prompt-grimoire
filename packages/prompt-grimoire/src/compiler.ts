@@ -15,11 +15,14 @@ export interface CompileResult {
 const documentSchema = z.record(z.string(), z.unknown());
 
 const templateSchema = z.strictObject({
-  version: z.number().check(z.int(), z.minimum(1)),
+  version: z.optional(z.number().check(z.int(), z.minimum(1))),
   name: z.string().check(z.minLength(1)),
   variables: z.optional(z.record(z.string(), z.unknown())),
   template: z.string(),
 });
+
+export type PromptDocument = z.infer<typeof documentSchema>;
+export type PromptEntry = z.infer<typeof templateSchema>;
 
 function formatError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -34,7 +37,7 @@ function compileTemplate(key: string, value: unknown, index: number): CompiledTe
     throw new Error(`Reserved template export name "${key}"`);
   }
 
-  const { name, version, template, variables } = templateSchema.parse(value);
+  const { name, version = 1, template, variables } = templateSchema.parse(value);
   const schema = parseVariables(variables ?? {});
   const spec = precompileTemplate(template, schema);
 

@@ -16,7 +16,13 @@
     "./runtime": "./dist/runtime.js",
     "./vite": "./dist/vite.js",
     "./esbuild": "./dist/esbuild.js",
-    "./rolldown": "./dist/rolldown.js"
+    "./rolldown": "./dist/rolldown.js",
+    "./rollup": "./dist/rollup.js",
+    "./webpack": "./dist/webpack.js",
+    "./rspack": "./dist/rspack.js",
+    "./rsbuild": "./dist/rsbuild.js",
+    "./farm": "./dist/farm.js",
+    "./bun": "./dist/bun.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.app.json --noEmit && tsdown",
