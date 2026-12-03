@@ -24,25 +24,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify tag format and main branch ancestry
+      - name: Verify tag and resolve release channel
         id: verify
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
 
-          if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Tag '${TAG}' does not match required vX.Y.Z format."
-            exit 1
-          fi
+          if [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+              echo "::error::Stable tag '${TAG}' (${GITHUB_SHA}) must be on the main branch."
+              exit 1
+            fi
 
-          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
-            echo "::error::Tag '${TAG}' (${GITHUB_SHA}) is not on the main branch."
+            DIST_TAG="latest"
+          elif [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$ ]]; then
+            DIST_TAG="next"
+          else
+            echo "::error::Tag '${TAG}' does not match vX.Y.Z or vX.Y.Z-rc.N format."
             exit 1
           fi
 
           echo "version=${TAG#v}" >> "${GITHUB_OUTPUT}"
+          echo "dist_tag=${DIST_TAG}" >> "${GITHUB_OUTPUT}"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -71,7 +76,7 @@ jobs:
         shell: bash
         run: |
           cp README.md packages/prompt-grimoire/README.md
-          npm version "${{ steps.verify.outputs.version }}" --no-git-tag-version --allow-same-version -w prompt-grimoire
+          npm pkg set version="${{ steps.verify.outputs.version }}" -w prompt-grimoire
 
       - name: Publish to npm
-        run: npm publish --access public --provenance -w prompt-grimoire
+        run: npm publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" -w prompt-grimoire
