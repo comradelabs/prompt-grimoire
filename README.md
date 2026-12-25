@@ -120,7 +120,7 @@ npx prompt-grimoire generate && npx tsc --noEmit
 `prompt-grimoire` supports two prompt file formats:
 
 - **YAML collections** (`.prompt.yml` / `.prompt.yaml`) — multiple named prompts per file, exported as named exports and on `export default`.
-- **Markdown prompts** (`.prompt.md`) — one prompt per file with optional YAML frontmatter, exported as `export default`.
+- **Markdown prompts** (`.prompt.md`) — one prompt per file with YAML frontmatter, exported as `export default`.
 
 #### YAML Format (`.prompt.yml` / `.prompt.yaml`)
 
