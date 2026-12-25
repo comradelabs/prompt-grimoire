@@ -8,12 +8,16 @@ import { defineEmptyPromptEntryMock, definePromptDocumentMock, doWriteFile, doWr
 
 describe('generator', () => {
   describe('Options And Path Matching', () => {
-    it.concurrent('should match default .prompt.yml and .prompt.yaml globs across nested directories', ({ tmpDir }) => {
+    it.concurrent('should match default .prompt.yml, .prompt.yaml, and .prompt.md globs across nested directories', ({
+      tmpDir,
+    }) => {
       const { matches } = generator({ root: tmpDir });
 
       expect(matches(path.join(tmpDir, 'a.prompt.yml'))).toBe(true);
       expect(matches(path.join(tmpDir, 'nested/b.prompt.yaml'))).toBe(true);
+      expect(matches(path.join(tmpDir, 'nested/c.prompt.md'))).toBe(true);
       expect(matches(path.join(tmpDir, 'nested/plain.yml'))).toBe(false);
+      expect(matches(path.join(tmpDir, 'nested/README.md'))).toBe(false);
     });
 
     it.concurrent('should match custom include globs, including patterns prefixed with ./', ({ tmpDir }) => {
@@ -24,12 +28,17 @@ describe('generator', () => {
       expect(matches(path.join(tmpDir, 'src/test.yml'))).toBe(false);
     });
 
-    it.concurrent('should exclude files inside outDir, node_modules, and outside root', ({ tmpDir }) => {
-      const { matches } = generator({ root: tmpDir, include: ['src/**/*.yaml', '*.yml'], outDir: 'src/generated' });
+    it.concurrent('should exclude files inside outDir, node_modules, .git, .github, and outside root', ({ tmpDir }) => {
+      const { matches } = generator({ root: tmpDir, outDir: 'src/generated' });
 
-      expect(matches(path.join(tmpDir, 'src/generated/test.yaml'))).toBe(false);
-      expect(matches(path.join(tmpDir, 'src/node_modules/test.yaml'))).toBe(false);
-      expect(matches(path.join(tmpDir, '../test.yml'))).toBe(false);
+      expect(matches(path.join(tmpDir, 'src/generated/test.prompt.yml'))).toBe(false);
+      expect(matches(path.join(tmpDir, 'src/node_modules/test.prompt.yml'))).toBe(false);
+      expect(matches(path.join(tmpDir, '.git/hooks/test.prompt.md'))).toBe(false);
+      expect(matches(path.join(tmpDir, '.github/prompts/copilot.prompt.md'))).toBe(false);
+      expect(matches(path.join(tmpDir, 'packages/app/.github/prompts/copilot.prompt.md'))).toBe(false);
+      expect(matches(path.join(tmpDir, 'my.github.prompt.md'))).toBe(true);
+      expect(matches(path.join(tmpDir, 'foo.github/test.prompt.md'))).toBe(true);
+      expect(matches(path.join(tmpDir, '../test.prompt.yml'))).toBe(false);
     });
 
     it.concurrent('should reject outDir configurations that equal or contain root', ({ tmpDir }) => {
@@ -150,18 +159,28 @@ describe('generator', () => {
   });
 
   describe('Generate', () => {
-    it.concurrent('should mirror directory layout and keep .yaml and .yml artifacts distinct', async ({ tmpDir }) => {
+    it.concurrent('should mirror directory layout for .yaml, .yml, and .md prompts while excluding .github', async ({
+      tmpDir,
+    }) => {
       const doc = definePromptDocumentMock({ entry: defineEmptyPromptEntryMock({ template: 'hello' }) });
       await doWritePromptFile(tmpDir, 'nested/a.prompt.yaml', doc);
       await doWritePromptFile(tmpDir, 'nested/a.prompt.yml', doc);
+      await doWriteFile(tmpDir, 'nested/a.prompt.md', '---\nname: Markdown\n---\nHello');
       await doWritePromptFile(tmpDir, 'nested/ignore.yml', doc);
+      await doWriteFile(tmpDir, 'nested/README.md', '# Ignored');
+      await doWriteFile(tmpDir, '.github/prompts/copilot.prompt.md', 'Copilot prompt');
 
       await generator({ root: tmpDir }).generate();
 
+      const outRoot = await readdir(path.join(tmpDir, 'node_modules/.prompt-grimoire'));
+      expect(outRoot).toEqual(['nested']);
+
       const artifacts = await readdir(path.join(tmpDir, 'node_modules/.prompt-grimoire/nested'));
       expect(artifacts.sort()).toEqual([
+        'a.prompt.d.md.ts',
         'a.prompt.d.yaml.ts',
         'a.prompt.d.yml.ts',
+        'a.prompt.md.mjs',
         'a.prompt.yaml.mjs',
         'a.prompt.yml.mjs',
       ]);

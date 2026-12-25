@@ -29,8 +29,10 @@ describe('Cli', () => {
   });
 
   describe('Main', () => {
-    it('should generate prompts using default options when no config file is present', async ({ tmpDir }) => {
+    it('should generate YAML and Markdown prompts using default options while skipping .github', async ({ tmpDir }) => {
       await doWritePromptFile(tmpDir, 'greeting.prompt.yml');
+      await doWriteFile(tmpDir, 'summary.prompt.md', '---\nname: Summary\n---\nHello');
+      await doWriteFile(tmpDir, '.github/prompts/copilot.prompt.md', 'Copilot');
 
       await main(['generate'], tmpDir);
 
@@ -38,7 +40,12 @@ describe('Cli', () => {
       expect(errorSpy).not.toHaveBeenCalled();
 
       const artifacts = await readdir(path.join(tmpDir, 'node_modules/.prompt-grimoire'));
-      expect(artifacts.sort()).toEqual(['greeting.prompt.d.yml.ts', 'greeting.prompt.yml.mjs']);
+      expect(artifacts.sort()).toEqual([
+        'greeting.prompt.d.yml.ts',
+        'greeting.prompt.yml.mjs',
+        'summary.prompt.d.md.ts',
+        'summary.prompt.md.mjs',
+      ]);
     });
 
     it('should discover prompt-grimoire.config.mjs and resolve root and outDir relative to it', async ({ tmpDir }) => {

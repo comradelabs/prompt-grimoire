@@ -9,6 +9,96 @@ npm run typecheck
 npm test
 ```
 
+## Design and Coding Principles
+
+### Reuse Existing Code and Package Primitives First
+
+Before writing a new utility, type, or module, check what is already available:
+
+- Check the codebase for existing helpers, types, and compiler/runtime primitives.
+- Check installed external dependencies and Node.js built-ins for existing utilities and types instead of
+  re-implementing them.
+- Reuse or extend an existing primitive rather than duplicating it; write a new one only when nothing fits cleanly.
+
+### Separation of Concerns and Layered Decomposition
+
+Separate domain and compilation logic from generic data structures and low-level plumbing. Do not mix filesystem I/O,
+CLI argument handling, bundler adapter wiring, or generic AST traversal mechanics into prompt compilation, validation,
+or emission modules.
+
+- When a feature requires a reusable mechanism (such as an AST walker/visitor, a schema shape resolver, a code emitter,
+  or a filesystem discovery helper), extract that mechanism into its own layer with a clear contract and compose or call
+  it from the domain module.
+- Apply this layering consistently across functional pipelines, closures, and class-based code.
+- **Pass ambient context at boundaries:** Accept ambient inputs (`cwd`, `args`, options) as explicit parameters instead
+  of reading process globals deep inside modules, and inject external adapters only at seams that genuinely vary across
+  implementations or callers.
+- **Keep co-changing code together:** Group logic that changes for the same reason into one module (avoiding scattered
+  edits across files), and split modules that accumulate unrelated reasons to change.
+
+### Avoid Shallow Abstractions and Code for Code's Sake
+
+Prefer **deep modules** — significant behavior hidden behind a small, simple interface (few entry points, minimal
+parameters) — over shallow pass-throughs whose interface is nearly as complex as the implementation. Every helper or
+wrapper must justify its indirection by hiding real complexity, enforcing an invariant, or serving multiple call sites.
+
+- Do not extract trivial single-use wrappers around a simple expression or property lookup — inline them.
+- **Apply the deletion test:** Imagine deleting a helper or wrapper — if complexity vanishes, it is a shallow
+  middle-man; if complexity reappears across multiple callers, it earns its keep.
+- **Avoid speculative seams:** Do not introduce an abstraction seam, port, or hook unless at least two concrete adapters
+  or callers actually vary across it (e.g., production and test, or multiple bundler adapters). A single-adapter seam is
+  speculative indirection.
+- **Keep internal decomposition private:** A deep module may be internally composed of small, focused helpers without
+  exposing them through its public interface.
+- Avoid ceremonial branching, redundant guards, and unnecessary wrapper objects when a direct expression communicates
+  the same intent cleanly.
+- Judge potential abstractions by long-term maintainability — duplicating a few simple lines is often clearer and easier
+  to evolve than maintaining a rigid wrapper that gradually accumulates special-case options.
+
+### Build Composable Primitives, Not Swiss-Army Abstractions
+
+Keep utilities and modules focused on a single, composable responsibility:
+
+- Do not create "Swiss-army" functions that bundle unrelated steps (parsing, validation, formatting, I/O, fallbacks)
+  behind flags or option bags.
+- Do not bury reusable parsing, validation, or normalization logic inside a hyper-narrow, file-local helper that
+  hardcodes a single call site's projection (such as picking the first element, reading one field, or applying a local
+  fallback).
+- When real structural or type complexity exists, extract a typed, general-purpose primitive that returns clean
+  structured data, and perform the trivial context-specific selection or fallback at the call site. Equally, do not
+  over-engineer trivial expressions into shared utilities.
+
+### Utilities: Declarations, JSDoc, and Purity
+
+- **Top-level declarations:** Declare module-level utilities and helpers using `function name(...) {}` declarations
+  rather than `const` arrow functions. Function hoisting lets sibling functions in the same file call each other
+  regardless of declaration order.
+- **Closures:** Inside closures (callbacks, plugin hooks, and local scopes), prefer `const fn = () => {}` arrow
+  functions.
+- **Mandatory JSDoc on utilities:** Document reusable utilities with proper JSDoc blocks (`/** ... */` with description,
+  `@param`, `@returns`, and `@example` where helpful) — never plain `//` or `/* ... */` comments. JSDoc powers editor
+  hover docs and helps agents discover and reuse existing utilities accurately.
+- **No noisy or self-evident comments:** Do not add JSDoc or comments to interfaces, options, class methods, or fields
+  when the identifier and TypeScript signature already make the intent clear. Outside utilities, add comments only to
+  explain non-obvious contracts, invariants, side effects, or subtle edge cases (such as bundler quirks or ordering
+  constraints).
+- **Prefer pure functions (recommended):** Pass required inputs explicitly as parameters and minimize reading ambient
+  state or causing side effects outside the function's arguments. This is a recommendation rather than a rigid rule
+  (filesystem, CLI, and bundler adapter utilities naturally interact with the environment).
+
+### TypeScript Conventions
+
+- **Prefer `interface` over `type`** for object shapes, models, and option/config contracts. Use `type` only when an
+  interface cannot express the construct (unions, intersections, tuples, mapped/conditional types, or aliases for
+  primitives and function signatures).
+- **Model domain concepts explicitly:** Avoid passing raw primitives or repeated parameter clusters (data clumps) when a
+  dedicated domain interface or discriminated union makes the contract and invariants explicit.
+- **Qualify ambiguous domain names:** Use precise, domain-qualified identifiers (e.g., `PromptSchema`,
+  `TemplateValidationError`) rather than generic nouns (`Schema`, `Error`, `Data`) when multiple concepts coexist in the
+  same context.
+- **Consolidate repeated dispatch:** When the same `switch` or `if`-cascade over a discriminant recurs across call
+  sites, replace it with a shared lookup map or dispatch table.
+
 ## Testing Instructions
 
 ### Rule Precedence
@@ -68,6 +158,27 @@ the task:
 npm run format
 npm run lint
 ```
+
+### Behavioral Testing and Mocking Discipline
+
+Tests exist to verify observable behavior at public seams so they remain resilient to internal refactors:
+
+- **Test through public interfaces, not internals:** Assert on observable outcomes through a module's public seam rather
+  than testing private helpers, checking internal collaborator call counts or order, or inspecting internal state
+  through side channels. Tests should describe *what* a module guarantees, not *how* it is wired.
+- **Avoid tautological assertions:** Never compute expected values by mirroring the implementation under test. Derive
+  expected values from an independent source of truth (known-good literals, worked examples, or specs).
+- **Mock only at external seams and prevent mock drift:** Prefer testing through real in-process collaborators (parsers,
+  validators, compilers, emitters) and local stand-ins (temporary directories via `do*` helpers). Mock only true
+  external boundaries (process globals, time/randomness, or bundler/filesystem hooks when needed) — never internal
+  modules you own. Keep boundary mocks faithful to the real dependency's actual types and behavior so tests do not pass
+  against nonexistent contracts.
+- **Replace, don't layer when deepening modules:** When shallow helpers are consolidated behind a deeper module
+  interface, replace their obsolete internal unit tests with tests at the new public interface rather than keeping both
+  layers.
+- **Lock down bugs at the real seam:** When fixing a bug, first write a minimal, deterministic failing regression test
+  at the seam where the bug actually manifests (not a shallower unit test that misses the triggering interaction), watch
+  it fail, then apply the fix and verify it passes. Remove any temporary debug instrumentation before finishing.
 
 ### Writing Vitest Tests
 

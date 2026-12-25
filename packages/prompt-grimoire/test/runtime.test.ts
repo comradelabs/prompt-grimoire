@@ -8,6 +8,8 @@ import prompts, {
   report,
   staticPrompt,
 } from './fixtures/report.prompt.yml';
+import review from './fixtures/review.prompt.md';
+import staticMarkdown from './fixtures/static.prompt.md';
 
 describe('Runtime', () => {
   afterEach(() => {
@@ -35,6 +37,13 @@ describe('Runtime', () => {
       >();
       expectTypeOf(staticPrompt.render).parameters.toEqualTypeOf<[data?: Record<string, never>]>();
     });
+
+    it('should infer default export parameter types for Markdown prompts', () => {
+      expectTypeOf(review.render).parameters.toEqualTypeOf<
+        [data: { language: string; files: { path: string }[]; note?: string | null }]
+      >();
+      expectTypeOf(staticMarkdown.render).parameters.toEqualTypeOf<[data?: Record<string, never>]>();
+    });
   });
 
   describe('Module Exports And Metadata', () => {
@@ -51,6 +60,10 @@ describe('Runtime', () => {
       expect(keywordExport.name).toBe('Reserved Export');
       expect(keywordExport.version).toBe(1);
       expect(staticPrompt.version).toBe(1);
+      expect(review.name).toBe('Code Review');
+      expect(review.version).toBe(2);
+      expect(staticMarkdown.name).toBe('Static Markdown');
+      expect(staticMarkdown.version).toBe(1);
     });
   });
 
@@ -87,6 +100,7 @@ describe('Runtime', () => {
 
     it('should render static prompts with omitted variables', () => {
       expect(staticPrompt.render()).toBe('Hello, world!');
+      expect(staticMarkdown.render()).toBe('Always answer concisely.');
     });
 
     it('should render prompts exported under JS reserved keywords', () => {
@@ -110,6 +124,29 @@ describe('Runtime', () => {
       const helpers = (HandlebarsRuntime as unknown as { helpers: { if: () => string } }).helpers;
       vi.spyOn(helpers, 'if').mockImplementation(() => 'hijacked');
       expect(optional.render({ label: 'safe' })).toBe('safe');
+    });
+
+    it('should render Markdown prompts with frontmatter variables, horizontal rules, and escaped braces', () => {
+      const output = review.render({
+        language: 'TypeScript',
+        files: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }],
+        note: 'Focus on edge cases',
+      });
+
+      expect(output).toBe(
+        [
+          '# TypeScript Review',
+          '',
+          '- `src/a.ts`',
+          '- `src/b.ts`',
+          'Note: Focus on edge cases',
+          '---',
+          '',
+          '```ts',
+          'const raw = "{{literal}}";',
+          '```',
+        ].join('\n'),
+      );
     });
   });
 
@@ -157,6 +194,12 @@ describe('Runtime', () => {
           teams: [{ name: 'A', members: [{ name: 'Ada', active: true, score: Number.NaN }] }],
         } as never),
       ).toThrow(/Team Report:[\s\S]*score/);
+    });
+
+    it('should validate Markdown prompt inputs at runtime with Zod', () => {
+      expect(() => review.render({ language: 'TypeScript', files: 'bad' } as never)).toThrow(
+        /Code Review:[\s\S]*files/,
+      );
     });
   });
 });

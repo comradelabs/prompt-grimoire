@@ -1,7 +1,7 @@
 {
   "name": "prompt-grimoire",
   "version": "0.0.1",
-  "description": "Typed YAML prompt templates with runtime validation",
+  "description": "Typed YAML and Markdown prompt templates with runtime validation",
   "license": "MIT",
   "author": {
     "name": "Andrei Piatrou",
@@ -21,6 +21,7 @@
     "prompts",
     "llm",
     "yaml",
+    "markdown",
     "handlebars",
     "zod",
     "typescript",
