@@ -201,26 +201,55 @@ const text = codeReview.render({
 
 #### Schema Syntax (`variables` and `output`)
 
-Both `variables` and `output` share the same declarative schema syntax:
+Both `variables` and `output` use the same declarative schema syntax:
 
-| YAML Syntax | TypeScript Type | Notes |
+| YAML | TypeScript | Description |
 | --- | --- | --- |
-| `field: string` | `string` | Primitive string |
-| `field: number` | `number` | Primitive number (`NaN` rejected) |
+| `field: string` | `string` | String |
+| `field: number` | `number` | Number (`NaN` rejected) |
 | `field: integer` | `number` | Integer (`zod/mini` `int()`, JSON Schema `type: "integer"`) |
-| `field: boolean` | `boolean` | Primitive boolean |
-| `field?: T` | `field?: T \| null` | Optional and nullable (`undefined` or `null`); omitted from JSON Schema `required` |
-| `field: { $type: T, $nullable: true }` | `field: T \| null` | Required and nullable (`null` allowed, `undefined`/missing rejected); **included in JSON Schema `required`** — ideal for OpenAI Structured Outputs (`strict: true`). Also works on `$enum`, arrays, array items, and objects |
-| `field: { $enum: [a, b] }` | `'a' \| 'b'` | Non-empty unique list of string, number, or boolean literals |
-| `field: { $type: T, $description: '...' }` | `T` | Descriptor attaching `$description` (and/or `$nullable`) to a primitive or array (`$type` cannot be an object; put `$description` / `$nullable` alongside object fields) |
-| `field: { a: string }` | `{ a: string }` | Nested object (arbitrary depth); accepts sibling `$description` and `$nullable` |
-| `field: [string]` or `- name: string` | `Array<T>` | Typed array (at most one item shape) |
+| `field: boolean` | `boolean` | Boolean |
+| `field: [string]` | `Array<string>` | Typed array (at most one item shape; objects use `- key: type`) |
 | `field: []` | `Array<unknown>` | Untyped array |
-| *(omitted or `{}`)* | `Record<string, never>` | For `variables`, `render()` can be called with no arguments |
+| `field: { a: string }` | `{ a: string }` | Nested object (arbitrary depth) |
+| `field?: T` | `field?: T \| null` | Optional and nullable key |
+| *(omitted or `{}`)* | `Record<string, never>` | Empty object (for `variables`, `render()` needs no arguments) |
 
-- `$description` is emitted as JSDoc on generated TypeScript properties and as `description` in JSON Schema.
-- Use `field?` when a key may be omitted, and `$nullable: true` when a key must always be present but its value may be `null` (as required by OpenAI Structured Outputs `strict: true`).
+##### Metadata Keys (`$type`, `$enum`, `$description`, `$nullable`)
+
+Prefix schema metadata keys with `$` so they never collide with real data fields named `type`, `description`, or `enum`:
+
+```yaml
+output:
+  $description: Ticket analysis result
+  summary:
+    $type: string
+    $description: One-sentence summary of the issue
+  severity:
+    $enum: [low, medium, high]
+    $description: Urgency level
+  assignee:
+    $type: string
+    $nullable: true
+    $description: Assigned engineer, or null if unassigned
+  metadata:
+    $description: Nested object with its own "type" and "description" fields
+    type: string
+    description: string
+```
+
+- `$type` — primitive (`string`, `number`, `integer`, `boolean`) or array (`[]`, `[T]`) when attaching `$description` or `$nullable`. For objects, place `$description` / `$nullable` directly alongside the object's fields.
+- `$enum` — non-empty list of unique `string`, `number`, or `boolean` literals (mutually exclusive with `$type` and object fields).
+- `$description` — emitted as JSDoc (`/** ... */`) on generated TypeScript properties and as `description` in JSON Schema.
+- `$nullable` — boolean (`true` allows `null`). Allowed on any field, array item, or nested object (root `variables` and `output` are always non-nullable objects).
 - Non-cyclic YAML anchors (`&anchor` / `*anchor`) are supported for reusing shapes; cyclic anchors fail compilation.
+
+##### `field?` vs `$nullable: true`
+
+| Syntax | TypeScript | JSON Schema `required` | When to use |
+| --- | --- | --- | --- |
+| `field?: string` | `field?: string \| null` | Omitted from `required` | Key may be omitted or `null` |
+| `field: { $type: string, $nullable: true }` | `field: string \| null` | **Included in `required`** | Key must always be present, value may be `null` (required by OpenAI Structured Outputs `strict: true`) |
 
 #### Supported Template Syntax
 
@@ -237,41 +266,31 @@ At build time, `prompt-grimoire` parses each template into a Handlebars AST, val
 
 #### Runtime API
 
-Every exported prompt object has the following shape (with `outputSchema` present when `output` is declared):
+Every compiled prompt exposes:
 
 ```ts
 interface CompiledPrompt<TInput = Record<string, never>> {
   readonly name: string;
   readonly version: number;
-  render(data: TInput): string;
+  render(data: TInput): string; // `data` is optional when all variables are optional or omitted
 }
 
-interface StructuredCompiledPrompt<
-  TInput = Record<string, never>,
-  TOutput = unknown,
-> extends CompiledPrompt<TInput> {
+interface StructuredCompiledPrompt<TInput, TOutput> extends CompiledPrompt<TInput> {
   readonly outputSchema: OutputSchema<TOutput>;
 }
-
-interface OutputSchema<TOutput = unknown> {
-  readonly jsonSchema: Readonly<Record<string, unknown>>;
-  parse(data: unknown): TOutput;
-  safeParse(data: unknown): OutputParseResult<TOutput>;
-  readonly '~standard': StandardProps<TOutput>;
-}
-
-type OutputParseResult<TOutput> =
-  | { readonly success: true; readonly data: TOutput }
-  | { readonly success: false; readonly error: TypeError };
 ```
 
-When all `variables` fields are optional (or `variables` is omitted), `data` is optional (`render(data?: ...)`). Passing invalid input to `render()` or invalid data to `outputSchema.parse()` throws a `TypeError` whose message starts with `<name>:` and whose `cause` is the underlying Zod error.
+Passing invalid input to `render()` or invalid data to `outputSchema.parse()` throws a `TypeError` whose message starts with `<name>:` and whose `cause` is the underlying Zod error.
 
-### Structured Output
+---
 
-Add an `output` schema to any `.prompt.md` or `.prompt.yml` entry to define the expected structure of an LLM response alongside the prompt itself.
+## Structured Output
 
-#### Markdown (`.prompt.md`)
+Declare an `output` block alongside `variables` in any `.prompt.md` or `.prompt.yml` file to get generated TypeScript types, JSON Schema, runtime parsing, and zero-wrapper LLM SDK integration — without importing `zod`.
+
+### Declaring `output`
+
+**Markdown (`.prompt.md`)**
 
 ```markdown
 ---
@@ -303,7 +322,7 @@ output:
 Summarize key decisions.
 ```
 
-#### YAML (`.prompt.yml`)
+**YAML (`.prompt.yml`)**
 
 ```yaml
 code_review:
@@ -325,19 +344,19 @@ code_review:
     {{diff}}
 ```
 
-#### Generated Types
+### Importing Generated Types
 
-`prompt-grimoire` exports generated input and output types directly from each prompt module:
+Input and output types are exported directly from each prompt file — no manual schema-to-type boilerplate:
 
 - **`.prompt.md`**: exports `Input` and (when `output` is declared) `Output`.
-- **`.prompt.yml` / `.prompt.yaml`**: exports PascalCase `${Key}Input` and `${Key}Output` for each entry (for example, `code_review` exports `CodeReviewInput` and `CodeReviewOutput`).
+- **`.prompt.yml` / `.prompt.yaml`**: exports PascalCase `${Key}Input` and `${Key}Output` per entry (e.g. `code_review` → `CodeReviewInput`, `CodeReviewOutput`).
 
 ```ts
 import summary, { type Input as SummaryInput, type Output as SummaryOutput } from './summary.prompt.md';
 import { code_review, type CodeReviewInput, type CodeReviewOutput } from './review.prompt.yml';
 ```
 
-You can also derive types from any compiled prompt reference with `InferInput<T>` and `InferOutput<T>` exported from `prompt-grimoire` (and `prompt-grimoire/runtime`):
+If you prefer deriving types from a prompt value (e.g. in generic helpers), `InferInput<T>` and `InferOutput<T>` are also exported from `prompt-grimoire` and `prompt-grimoire/runtime`:
 
 ```ts
 import type { InferInput, InferOutput } from 'prompt-grimoire';
@@ -347,20 +366,20 @@ type SummaryInput = InferInput<typeof summary>;
 type SummaryOutput = InferOutput<typeof summary>;
 ```
 
-#### Parsing & JSON Schema
+### `outputSchema` API & Standard Schema Compliance
 
-Every prompt with an `output` block exposes `prompt.outputSchema`:
+Prompts with an `output` block expose `prompt.outputSchema` (`OutputSchema<TOutput>`):
 
-- `outputSchema.jsonSchema` — returns a fresh plain JSON Schema object (`type: "object"`, `properties`, `required`, `additionalProperties: false`, `description`, and nullable fields).
-- `outputSchema.parse(data)` — validates `data` with `zod/mini` and returns typed `TOutput`, or throws a `TypeError` prefixed with `<name>:` (with the Zod error as `cause`).
-- `outputSchema.safeParse(data)` — returns `{ success: true, data }` or `{ success: false, error }` without throwing.
-- `outputSchema['~standard']` — fully compliant with [Standard Schema v1](https://standardschema.dev/) (`validate`) and [Standard JSON Schema v1](https://standardschema.dev/json-schema) (`jsonSchema.input` / `jsonSchema.output`), supporting `'draft-2020-12'`, `'draft-07'`, and `'openapi-3.0'` (emitting `nullable: true` for OpenAPI 3.0 and `type: [T, 'null']` for JSON Schema drafts).
+| Member | Description |
+| --- | --- |
+| `outputSchema.jsonSchema` | Returns a fresh plain JSON Schema object (`additionalProperties: false`, `required`, `description`, nullable fields). |
+| `outputSchema.parse(data)` | Validates `data` and returns typed `TOutput`, or throws `TypeError` (`<name>: ...`, `{ cause }`). |
+| `outputSchema.safeParse(data)` | Non-throwing variant returning `{ success: true, data }` or `{ success: false, error }`. |
+| `outputSchema['~standard']` | Implements [Standard Schema v1](https://standardschema.dev/) (`validate`) and [Standard JSON Schema v1](https://standardschema.dev/json-schema) (`jsonSchema.input` / `jsonSchema.output`) for `'draft-2020-12'`, `'draft-07'`, and `'openapi-3.0'`. |
 
-#### LLM SDK Integration
+### LLM SDK Integration
 
-Because `outputSchema` implements Standard Schema v1 and Standard JSON Schema v1 and exposes a plain `jsonSchema` object, it integrates directly with major LLM SDKs without wrapper adapters:
-
-**Vercel AI SDK** (zero-wrapper via `~standard`):
+**Vercel AI SDK** — pass `outputSchema` directly via Standard Schema v1 (`output` is typed automatically):
 
 ```ts
 import { generateText, Output } from 'ai';
@@ -371,9 +390,10 @@ const { output } = await generateText({
   prompt: summary.render({ topic: 'Q3 Roadmap' }),
   output: Output.object({ schema: summary.outputSchema }),
 });
+// `output` is automatically typed as SummaryOutput — no zod import or wrapper needed
 ```
 
-**OpenAI** (works with `strict: true` when nullable fields use `$nullable: true`):
+**OpenAI** — compatible with `strict: true` when nullable fields use `$nullable: true`:
 
 ```ts
 import summary from './summary.prompt.md';
@@ -383,7 +403,7 @@ const response = await openai.chat.completions.create({
   messages: [{ role: 'user', content: summary.render({ topic: 'Q3 Roadmap' }) }],
   response_format: {
     type: 'json_schema',
-    json_schema: { name: 'summary', strict: true, schema: summary.outputSchema.jsonSchema },
+    json_schema: { name: summary.name, strict: true, schema: summary.outputSchema.jsonSchema },
   },
 });
 
@@ -424,7 +444,9 @@ const response = await ai.models.generateContent({
 const result = summary.outputSchema.parse(JSON.parse(response.text ?? '{}'));
 ```
 
-### Bundler Adapters
+---
+
+## Bundler Adapters
 
 Import the adapter matching your build tool and add `grimoire()` to its `plugins` array:
 

@@ -64,7 +64,7 @@ export interface StandardProps<TOutput> {
   readonly jsonSchema: StandardJsonSchemaConverter;
   readonly types?:
     | {
-        readonly input: unknown;
+        readonly input: TOutput;
         readonly output: TOutput;
       }
     | undefined;
