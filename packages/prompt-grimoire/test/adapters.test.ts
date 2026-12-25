@@ -3,7 +3,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const EXAMPLE_DIR = fileURLToPath(new URL('../../../example/', import.meta.url));
-const EXPECTED_OUTPUT = 'Design review\n- Ada\n- Lin\n\n# Follow-up\n\nSummarize key decisions.';
+const EXPECTED_OUTPUT = [
+  'Design review',
+  '- Ada',
+  '- Lin',
+  '',
+  'object',
+  'Focus on clean layering and zero-wrapper types. (architect, 2 actions)',
+  '# Follow-up',
+  '',
+  'Summarize key decisions.',
+  'object',
+  'Approved the structured output schema. (positive, 2 actions)',
+].join('\n');
 
 describe('Adapters', () => {
   it.each([

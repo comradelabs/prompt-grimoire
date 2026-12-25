@@ -1,15 +1,63 @@
 import HandlebarsRuntime from 'handlebars/runtime.js';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
+import type {
+  CompiledPrompt,
+  InferInput,
+  InferOutput,
+  OutputParseResult,
+  OutputSchema,
+  StructuredCompiledPrompt,
+} from '@/generator';
+
+import classify, { type Input as ClassifyInput, type Output as ClassifyOutput } from './fixtures/classify.prompt.md';
 import prompts, {
+  code_review,
+  type CodeReviewInput,
+  type CodeReviewOutput,
   helperNames,
   class as keywordExport,
   optional,
   report,
+  type ReportInput,
   staticPrompt,
 } from './fixtures/report.prompt.yml';
 import review from './fixtures/review.prompt.md';
 import staticMarkdown from './fixtures/static.prompt.md';
+
+interface StandardSchemaV1Like<TInput = unknown, TOutput = TInput> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) =>
+      | { readonly value: TOutput; readonly issues?: undefined }
+      | {
+          readonly issues: ReadonlyArray<{
+            readonly message: string;
+            readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+          }>;
+        };
+    readonly types?: { readonly input: TInput; readonly output: TOutput } | undefined;
+  };
+}
+
+interface StandardJSONSchemaV1Like<TInput = unknown, TOutput = TInput> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly jsonSchema: {
+      readonly input: (options: {
+        readonly target: 'draft-2020-12' | 'draft-07' | 'openapi-3.0' | ({} & string);
+        readonly libraryOptions?: Record<string, unknown> | undefined;
+      }) => Record<string, unknown>;
+      readonly output: (options: {
+        readonly target: 'draft-2020-12' | 'draft-07' | 'openapi-3.0' | ({} & string);
+        readonly libraryOptions?: Record<string, unknown> | undefined;
+      }) => Record<string, unknown>;
+    };
+    readonly types?: { readonly input: TInput; readonly output: TOutput } | undefined;
+  };
+}
 
 describe('Runtime', () => {
   afterEach(() => {
@@ -43,6 +91,25 @@ describe('Runtime', () => {
         [data: { language: string; files: { path: string }[]; note?: string | null }]
       >();
       expectTypeOf(staticMarkdown.render).parameters.toEqualTypeOf<[data?: Record<string, never>]>();
+    });
+
+    it('should export Input/Output types, InferInput/InferOutput, and satisfy Standard Schema + JSON Schema v1', () => {
+      expectTypeOf<InferInput<typeof report>>().toEqualTypeOf<ReportInput>();
+      expectTypeOf<InferOutput<typeof report>>().toEqualTypeOf<never>();
+      expectTypeOf<InferInput<typeof classify>>().toEqualTypeOf<ClassifyInput>();
+      expectTypeOf<InferOutput<typeof classify>>().toEqualTypeOf<ClassifyOutput>();
+      expectTypeOf<InferInput<typeof code_review>>().toEqualTypeOf<CodeReviewInput>();
+      expectTypeOf<InferOutput<typeof code_review>>().toEqualTypeOf<CodeReviewOutput>();
+
+      expectTypeOf(report).toExtend<CompiledPrompt<ReportInput>>();
+      expectTypeOf(classify).toExtend<StructuredCompiledPrompt<ClassifyInput, ClassifyOutput>>();
+      expectTypeOf(code_review).toExtend<StructuredCompiledPrompt<CodeReviewInput, CodeReviewOutput>>();
+      expectTypeOf(classify.outputSchema).toExtend<OutputSchema<ClassifyOutput>>();
+      expectTypeOf(classify.outputSchema.safeParse).returns.toEqualTypeOf<OutputParseResult<ClassifyOutput>>();
+
+      expectTypeOf(classify.outputSchema).toExtend<
+        StandardSchemaV1Like<unknown, ClassifyOutput> & StandardJSONSchemaV1Like<unknown, ClassifyOutput>
+      >();
     });
   });
 
@@ -199,6 +266,169 @@ describe('Runtime', () => {
     it('should validate Markdown prompt inputs at runtime with Zod', () => {
       expect(() => review.render({ language: 'TypeScript', files: 'bad' } as never)).toThrow(
         /Code Review:[\s\S]*files/,
+      );
+    });
+
+    it('should validate integer, enum, and required $nullable variables at runtime', () => {
+      expect(classify.render({ text: 'Billing issue', channel: 'email', maxTags: 3, customerNote: null })).toContain(
+        'email',
+      );
+      expect(classify.render({ text: 'Billing issue', channel: 'email', customerNote: 'VIP' })).toContain(
+        'Customer note: VIP',
+      );
+      expect(() =>
+        classify.render({ text: 'Billing issue', channel: 'email', customerNote: undefined } as never),
+      ).toThrow(TypeError);
+      expect(() =>
+        classify.render({ text: 'Billing issue', channel: 'email', maxTags: 1.5, customerNote: null }),
+      ).toThrow(TypeError);
+      expect(() => classify.render({ text: 'Billing issue', channel: 'sms' as never, customerNote: null })).toThrow(
+        TypeError,
+      );
+    });
+  });
+
+  describe('Structured Output Schema', () => {
+    it('should omit outputSchema when output is not defined', () => {
+      expect('outputSchema' in report).toBe(false);
+      expect('outputSchema' in review).toBe(false);
+      expect('outputSchema' in staticMarkdown).toBe(false);
+    });
+
+    it('should expose jsonSchema for structured Markdown and YAML prompts', () => {
+      expect(classify.outputSchema.jsonSchema).toEqual({
+        type: 'object',
+        description: 'Ticket classification result',
+        properties: {
+          sentiment: { enum: ['positive', 'neutral', 'negative'], description: 'Detected customer sentiment' },
+          priority: { type: 'integer', description: 'Priority from 1 to 5' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Assigned topic tags' },
+          assignee: { type: ['string', 'null'], description: 'Assigned agent or null if unassigned' },
+          escalation: {
+            type: ['object', 'null'],
+            description: 'Optional escalation details',
+            properties: {
+              reason: { type: 'string' },
+              level: { enum: [1, 2, 3] },
+            },
+            required: ['reason', 'level'],
+            additionalProperties: false,
+          },
+          escalated: { type: ['boolean', 'null'] },
+        },
+        required: ['sentiment', 'priority', 'tags', 'assignee'],
+        additionalProperties: false,
+      });
+
+      expect(code_review.outputSchema.jsonSchema).toMatchObject({
+        type: 'object',
+        required: ['approved', 'score', 'severity'],
+        additionalProperties: false,
+      });
+    });
+
+    it('should return a fresh clone on each read of outputSchema.jsonSchema', () => {
+      const first = classify.outputSchema.jsonSchema as Record<string, unknown>;
+      first.additionalProperties = true;
+      (first.required as string[]).push('corrupted');
+
+      const second = classify.outputSchema.jsonSchema;
+      expect(second).not.toBe(first);
+      expect(second.additionalProperties).toBe(false);
+      expect(second.required).toEqual(['sentiment', 'priority', 'tags', 'assignee']);
+    });
+
+    it('should validate output via parse and safeParse and throw TypeError with cause on failure', () => {
+      const valid = {
+        sentiment: 'negative' as const,
+        priority: 1,
+        tags: ['billing'],
+        assignee: null,
+        escalation: { reason: 'VIP account', level: 2 as const },
+        escalated: true,
+      };
+
+      expect(classify.outputSchema.parse(valid)).toEqual(valid);
+      expect(classify.outputSchema.safeParse(valid)).toEqual({ success: true, data: valid });
+      expect(classify.outputSchema.safeParse({ sentiment: 'negative', priority: 1, tags: ['billing'] }).success).toBe(
+        false,
+      );
+
+      let thrown: unknown;
+      try {
+        classify.outputSchema.parse({ sentiment: 'negative', priority: 1.5, tags: ['billing'], assignee: null });
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(TypeError);
+      expect((thrown as TypeError).message).toMatch(/Classify Ticket:/);
+      expect((thrown as TypeError).cause).toBeDefined();
+
+      const failed = classify.outputSchema.safeParse({
+        sentiment: 'unknown',
+        priority: 2,
+        tags: [],
+        assignee: 'alice',
+      });
+      expect(failed.success).toBe(false);
+      if (!failed.success) {
+        expect(failed.error).toBeInstanceOf(TypeError);
+        expect(failed.error.cause).toBeDefined();
+      }
+    });
+
+    it('should implement Standard Schema v1 and Standard JSON Schema v1 with fresh clones', () => {
+      const standard = classify.outputSchema['~standard'];
+
+      expect(standard.version).toBe(1);
+      expect(standard.vendor).toBe('prompt-grimoire');
+
+      const validResult = standard.validate({
+        sentiment: 'positive',
+        priority: 3,
+        tags: ['thanks'],
+        assignee: null,
+      });
+      expect(validResult).toEqual({
+        value: { sentiment: 'positive', priority: 3, tags: ['thanks'], assignee: null },
+      });
+
+      const missingNullable = standard.validate({ sentiment: 'positive', priority: 3, tags: ['thanks'] });
+      expect(missingNullable.issues).toBeDefined();
+      expect(missingNullable.issues?.[0]?.path).toEqual(['assignee']);
+
+      const invalidResult = standard.validate({
+        sentiment: 'positive',
+        priority: 3,
+        tags: ['thanks'],
+        assignee: null,
+        escalation: { reason: 'test', level: 99 },
+      });
+      expect(invalidResult.issues).toBeDefined();
+      expect(invalidResult.issues?.[0]?.path).toEqual(['escalation', 'level']);
+
+      const draft07 = standard.jsonSchema.input({ target: 'draft-07' });
+      const draft2020 = standard.jsonSchema.output({ target: 'draft-2020-12' });
+
+      expect(draft07.$schema).toBe('http://json-schema.org/draft-07/schema#');
+      expect(draft2020.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
+      expect(draft07).not.toBe(classify.outputSchema.jsonSchema);
+      expect(draft07).not.toBe(draft2020);
+
+      draft07.additionalProperties = true;
+      (draft07.required as string[]).push('injected');
+
+      const fresh = standard.jsonSchema.input({ target: 'draft-07' });
+      expect(fresh.additionalProperties).toBe(false);
+      expect(fresh.required).toEqual(['sentiment', 'priority', 'tags', 'assignee']);
+      expect(classify.outputSchema.jsonSchema.additionalProperties).toBe(false);
+
+      expect(() => standard.jsonSchema.input({ target: 'draft-04' })).toThrow(
+        'Unsupported JSON Schema target "draft-04"',
+      );
+      expect(() => standard.jsonSchema.output({ target: 'draft-04' })).toThrow(
+        'Unsupported JSON Schema target "draft-04"',
       );
     });
   });

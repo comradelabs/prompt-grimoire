@@ -5,6 +5,21 @@ persona:
     context?: string
     participants:
       - name: string
+  output:
+    $description: Structured persona response
+    summary:
+      $type: string
+      $description: One-sentence response summary
+    role:
+      $enum: [architect, reviewer, facilitator]
+      $description: Active persona role
+    actionCount:
+      $type: integer
+      $description: Number of suggested actions
+    nextStep:
+      $type: string
+      $nullable: true
+      $description: Optional next step, or null if none
   template: |
     {{#if context}}
     {{context}}
