@@ -1,4 +1,5 @@
-import { entry as persona } from './persona.prompt.yml';
+import { persona } from './persona.prompt.yml';
+import summary from './summary.prompt.md';
 
 const prompt = persona.render({
   context: 'Design review',
@@ -6,3 +7,4 @@ const prompt = persona.render({
 });
 
 console.log(prompt);
+console.log(summary.render({ topic: 'Follow-up' }));

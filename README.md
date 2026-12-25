@@ -2,9 +2,9 @@
 
 <img src="https://raw.githubusercontent.com/comradelabs/prompt-grimoire/main/docs/banner.jpeg" width="100%" alt="Prompt Grimoire" />
 
-**Typed YAML prompt templates, precompiled at build time.**
+**Typed YAML and Markdown prompt templates, precompiled at build time.**
 
-Import `.prompt.yml` and `.prompt.yaml` files directly as typed ES modules.
+Import `.prompt.yml`, `.prompt.yaml`, and `.prompt.md` files directly as typed ES modules.
 Templates are checked and precompiled with Handlebars at build time, with lightweight runtime validation via Zod Mini.
 
 [![npm](https://img.shields.io/npm/v/prompt-grimoire?color=6b34db)](https://www.npmjs.com/package/prompt-grimoire)
@@ -19,10 +19,10 @@ Templates are checked and precompiled with Handlebars at build time, with lightw
 
 ---
 
-`prompt-grimoire` lets you author prompts in YAML alongside a lightweight variable schema and import them straight into TypeScript or JavaScript as ready-to-call functions:
+`prompt-grimoire` lets you author prompts in YAML or Markdown alongside a lightweight variable schema and import them straight into TypeScript or JavaScript as ready-to-call functions:
 
 - **Build-time precompilation** — templates are parsed, validated, and precompiled with Handlebars during the build. The published ESM renderer (`prompt-grimoire/runtime`) imports only `handlebars/runtime.js` and `zod/mini`; the Handlebars compiler never ships to your app bundle.
-- **Generated TypeScript declarations** — emits `.d.yml.ts` / `.d.yaml.ts` files mirroring your source tree so every imported prompt has exact parameter and return types.
+- **Generated TypeScript declarations** — emits `.d.yml.ts` / `.d.yaml.ts` / `.d.md.ts` files mirroring your source tree so every imported prompt has exact parameter and return types.
 - **Compile-time template validation** — catches undeclared variable paths, invalid block helpers, unsupported constructs, cyclic YAML anchors, and invalid/duplicate field names before runtime.
 - **Runtime input validation** — validates arguments on every `render()` call with `zod/mini` and throws a `TypeError` prefixed with the template name (with the Zod error attached as `cause`).
 - **Isolated & unescaped rendering** — runs on a dedicated `Handlebars.create()` instance so host mutations cannot affect prompt output, and preserves text verbatim without HTML escaping.
@@ -52,7 +52,7 @@ bun add prompt-grimoire
 
 ### TypeScript Setup
 
-Enable `allowArbitraryExtensions` and add the generated-files directory to `rootDirs` in `tsconfig.json` so TypeScript resolves the generated `.d.yml.ts` / `.d.yaml.ts` declarations next to your source files:
+Enable `allowArbitraryExtensions` and add the generated-files directory to `rootDirs` in `tsconfig.json` so TypeScript resolves the generated `.d.yml.ts` / `.d.yaml.ts` / `.d.md.ts` declarations next to your source files:
 
 ```json
 {
@@ -115,7 +115,14 @@ npx prompt-grimoire generate && npx tsc --noEmit
 
 ## Usage
 
-### Prompt File Format
+### Prompt File Formats
+
+`prompt-grimoire` supports two prompt file formats:
+
+- **YAML collections** (`.prompt.yml` / `.prompt.yaml`) — multiple named prompts per file, exported as named exports and on `export default`.
+- **Markdown prompts** (`.prompt.md`) — one prompt per file with YAML frontmatter, exported as `export default`.
+
+#### YAML Format (`.prompt.yml` / `.prompt.yaml`)
 
 Each `.prompt.yml` / `.prompt.yaml` file contains one or more top-level named entries. Every entry becomes a named export (and is also included on the module's `default` export). JavaScript reserved words (such as `class`) are supported as export names; `default` and `Object.prototype` keys are disallowed.
 
@@ -155,7 +162,40 @@ staticNotice:
 | `name` | Yes | Non-empty display name used in metadata (`prompt.name`) and validation errors. |
 | `version` | No | Positive integer (`>= 1`), defaults to `1`. Exposed as `prompt.version`. |
 | `variables` | No | Variable schema object. Omit (or pass `{}`) for static prompts without parameters. |
-| `template` | Yes | Handlebars template string. |
+| `template` | YAML: Yes / Markdown: Disallowed | Handlebars template string. In `.prompt.md`, the Markdown body is the template and `template` is rejected in frontmatter. |
+
+#### Markdown Format (`.prompt.md`)
+
+Each `.prompt.md` file defines a single prompt exported as `export default`, with required YAML frontmatter (declaring `name`, plus optional `version` and `variables`) followed by the Markdown/Handlebars template body.
+
+```markdown
+---
+name: Code Review
+version: 2
+variables:
+  language: string
+  files:
+    - path: string
+---
+Review the following {{language}} files:
+
+{{#each files}}
+- `{{path}}`
+{{/each}}
+```
+
+```ts
+import codeReview from './code-review.prompt.md';
+
+const text = codeReview.render({
+  language: 'TypeScript',
+  files: [{ path: 'src/index.ts' }],
+});
+```
+
+- Leading and trailing whitespace around the Markdown body (such as blank lines after the closing `---` fence and the trailing EOF newline) is trimmed via `body.trim()`, while all internal formatting, indentation, code fences, and `---` horizontal rules are preserved verbatim.
+- `**/.github` is excluded by default so GitHub Copilot `.github/prompts/*.prompt.md` files are not compiled.
+- If your bundler configures a generic Markdown loader (such as a `/\.md$/` rule for MDX or raw imports), exclude `/\.prompt\.md$/` from that loader so `prompt-grimoire` handles `.prompt.md` files cleanly.
 
 #### Supported Variable Types
 
@@ -258,7 +298,7 @@ export default defineConfig({
 
 ### CLI
 
-Use the CLI to generate `.mjs` and `.d.yml.ts` / `.d.yaml.ts` artifacts ahead of time (for example, before `tsc --noEmit` or in a `prepare` script):
+Use the CLI to generate `.mjs` and `.d.yml.ts` / `.d.yaml.ts` / `.d.md.ts` artifacts ahead of time (for example, before `tsc --noEmit` or in a `prepare` script):
 
 ```bash
 # Uses defaults or auto-discovers ./prompt-grimoire.config.mjs
@@ -285,7 +325,7 @@ import { generator } from 'prompt-grimoire';
 const grimoire = generator({
   root: '.',
   outDir: 'node_modules/.prompt-grimoire',
-  include: '**/*.prompt.{yml,yaml}',
+  include: '**/*.prompt.{yml,yaml,md}',
 });
 
 // Generate artifacts for all matching files and prune stale ones
@@ -304,10 +344,10 @@ All bundler adapters, the programmatic `generator()`, and the CLI config file ac
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `root` | `string` | `'.'` | Project root directory used to discover prompt files and compute mirrored relative paths. |
-| `outDir` | `string` | `'node_modules/.prompt-grimoire'` | Output directory for generated `.mjs` and `.d.{yml,yaml}.ts` artifacts, resolved relative to `root`. Must not equal or contain `root`. Use a dedicated directory per project. |
-| `include` | `string \| readonly string[]` | `'**/*.prompt.{yml,yaml}'` | Glob pattern (or list of patterns) relative to `root` selecting prompt files. Leading `./` prefixes are normalized automatically. |
+| `outDir` | `string` | `'node_modules/.prompt-grimoire'` | Output directory for generated `.mjs` and `.d.{yml,yaml,md}.ts` artifacts, resolved relative to `root`. Must not equal or contain `root`. Use a dedicated directory per project. |
+| `include` | `string \| readonly string[]` | `'**/*.prompt.{yml,yaml,md}'` | Glob pattern (or list of patterns) relative to `root` selecting prompt files. Leading `./` prefixes are normalized automatically. |
 
-`**/node_modules`, `**/.git`, and `outDir` (when inside `root`) are always excluded from discovery.
+`**/node_modules`, `**/.git`, `**/.github`, and `outDir` (when inside `root`) are always excluded from discovery.
 
 ### Config File (`prompt-grimoire.config.mjs`)
 
@@ -317,7 +357,7 @@ For the CLI, you can place a `prompt-grimoire.config.mjs` file in your project r
 export default {
   root: 'src',
   outDir: '../node_modules/.prompt-grimoire',
-  include: ['**/*.prompt.{yml,yaml}'],
+  include: ['**/*.prompt.{yml,yaml,md}'],
 };
 ```
 

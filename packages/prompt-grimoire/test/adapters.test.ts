@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const EXAMPLE_DIR = fileURLToPath(new URL('../../../example/', import.meta.url));
-const EXPECTED_OUTPUT = 'Design review\n- Ada\n- Lin';
+const EXPECTED_OUTPUT = 'Design review\n- Ada\n- Lin\n\n# Follow-up\n\nSummarize key decisions.';
 
 describe('Adapters', () => {
   it.each([

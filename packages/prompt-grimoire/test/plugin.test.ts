@@ -118,12 +118,45 @@ describe('Plugin', () => {
     expect(built.run('Rolldown')).toBe('Hello, Rolldown!');
   });
 
-  it('should match prompt files via loadInclude, skip non-matching files, and register watch files on load', async ({
+  it('should compile Markdown prompt modules and write artifacts during a Vite build', async ({ tmpDir }) => {
+    await doWriteFile(
+      tmpDir,
+      'src/greet.prompt.md',
+      ['---', 'name: Greeting', 'variables:', '  who: string', '---', 'Hello, {{who}}!'].join('\n'),
+    );
+    await doWriteFile(
+      tmpDir,
+      'src/entry.ts',
+      "import greet from './greet.prompt.md';\nexport const run = (who: string) => greet.render({ who });\n",
+    );
+
+    await viteBuild({
+      root: tmpDir,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [vitePlugin({ outDir: 'generated' })],
+      resolve: { alias: { 'prompt-grimoire/runtime': RUNTIME_ENTRY } },
+      build: {
+        outDir: 'dist',
+        lib: { entry: path.join(tmpDir, 'src/entry.ts'), formats: ['es'], fileName: () => 'bundle.mjs' },
+      },
+    });
+
+    const artifacts = await readdir(path.join(tmpDir, 'generated/src'));
+    expect(artifacts.sort()).toEqual(['greet.prompt.d.md.ts', 'greet.prompt.md.mjs']);
+
+    const built = await doImportModule<{ run: (who: string) => string }>(path.join(tmpDir, 'dist/bundle.mjs'));
+    expect(built.run('Markdown')).toBe('Hello, Markdown!');
+  });
+
+  it('should match prompt files via loadInclude, skip non-matching and .github files, and register watch files on load', async ({
     tmpDir,
   }) => {
     const promptFile = await doWritePromptFile(tmpDir, 'greet.prompt.yml', {
       greet: definePromptEntryMock({ name: 'Greeting', variables: { who: 'string' }, template: 'Hello, {{who}}!' }),
     });
+    const markdownFile = await doWriteFile(tmpDir, 'guide.prompt.md', 'Hello');
+    const githubPrompt = await doWriteFile(tmpDir, '.github/prompts/copilot.prompt.md', 'Copilot');
     const unrelatedFile = await doWriteFile(tmpDir, 'notes.txt', 'plain text');
 
     const hooks = plugin.raw({ root: tmpDir, outDir: 'generated' }, { framework: 'rollup', versions: {} });
@@ -131,6 +164,8 @@ describe('Plugin', () => {
     const addWatchFile = vi.fn();
 
     expect(instance.loadInclude?.(promptFile)).toBe(true);
+    expect(instance.loadInclude?.(markdownFile)).toBe(true);
+    expect(instance.loadInclude?.(githubPrompt)).toBe(false);
     expect(instance.loadInclude?.(unrelatedFile)).toBe(false);
 
     const load = instance.load as (this: { addWatchFile: (id: string) => void }, id: string) => Promise<unknown>;

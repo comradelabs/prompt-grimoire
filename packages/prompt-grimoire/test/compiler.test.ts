@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 
 import type { CompileResult, PromptDocument } from '@/compiler';
+import type { PromptParser } from '@/parsers/parser';
 
-import { compile } from '@/compiler';
+import { compile, PromptCompiler } from '@/compiler';
+import { ParserRegistry } from '@/parsers/registry';
 
 import { defineEmptyPromptEntryMock, definePromptDocumentMock, definePromptEntryMock } from './mocks';
 
@@ -359,6 +361,186 @@ entry:
       expect(declaration).toContain('render(data: { title: string; rows: Array<{ id: number }> }): string;');
       expect(declaration).toContain(
         'declare const prompts: { readonly empty: typeof t0; readonly optional: typeof t1; readonly report: typeof t2 };',
+      );
+    });
+  });
+
+  describe('Markdown Format', () => {
+    it.concurrent('should compile a Markdown prompt with frontmatter as a default export', () => {
+      const source = [
+        '---',
+        'name: Greeting',
+        'version: 2',
+        'variables:',
+        '  who: string',
+        '---',
+        '',
+        'Hello, {{who}}!',
+        '',
+      ].join('\n');
+
+      const { code, declaration } = compile(source, 'greeting.prompt.md');
+
+      expect(code).toContain("import { createTemplate } from 'prompt-grimoire/runtime';");
+      expect(code).toContain('"name":"Greeting"');
+      expect(code).toContain('"version":2');
+      expect(code).toContain('export default t0;');
+      expect(code).not.toContain('export {');
+      expect(declaration).toBe(
+        [
+          'declare const t0: {',
+          '  readonly name: "Greeting";',
+          '  readonly version: 2;',
+          '  render(data: { who: string }): string;',
+          '};',
+          'export default t0;',
+        ].join('\n'),
+      );
+    });
+
+    it.concurrent('should compile a static Markdown prompt with default version 1 and optional data', () => {
+      const source = ['---', 'name: Static Guide', '---', '', '# Heading', '', 'Always be concise.', ''].join('\n');
+
+      const { code, declaration } = compile(source, 'static-guide.prompt.md');
+
+      expect(declaration).toContain('readonly name: "Static Guide";');
+      expect(declaration).toContain('readonly version: 1;');
+      expect(declaration).toContain('render(data?: Record<string, never>): string;');
+      expect(code).toContain('# Heading\\n\\nAlways be concise.');
+    });
+
+    it.concurrent('should preserve horizontal rules in the body after frontmatter', () => {
+      const source = ['---', 'name: Rules', '---', 'First section', '', '---', '', 'Second section'].join('\n');
+
+      const { code } = compile(source, 'rules.prompt.md');
+
+      expect(code).toContain('First section\\n\\n---\\n\\nSecond section');
+    });
+
+    it.concurrent('should strip UTF-8 BOM, normalize CRLF, and trim outer body whitespace', () => {
+      const source = '\uFEFF---\r\nname: BomTest\r\n---\r\n\r\n  Indented line\r\nSecond line\r\n\r\n';
+
+      const { code } = compile(source, 'bom.prompt.md');
+
+      expect(code).toContain('Indented line\\nSecond line');
+      expect(code).not.toContain('\\r');
+    });
+
+    it.concurrent('should allow closing frontmatter fence at EOF with trailing spaces', () => {
+      const closingAtEof = compile('---\nname: EmptyBody\n---   ', 'eof.prompt.md');
+
+      expect(closingAtEof.declaration).toContain('readonly name: "EmptyBody";');
+    });
+
+    it.concurrent('should support escaped braces and variable interpolation inside Markdown code blocks', () => {
+      const source = [
+        '---',
+        'name: Code Snippet',
+        'variables:',
+        '  lang: string',
+        '---',
+        '```{{lang}}',
+        'const x = "\\{{literal}}";',
+        '```',
+      ].join('\n');
+
+      expect(() => compile(source, 'code.prompt.md')).not.toThrow();
+    });
+
+    it.concurrent('should reject missing, unclosed, invalid, or non-object YAML frontmatter', () => {
+      expect(() => compile('Plain markdown without frontmatter', 'missing.prompt.md')).toThrow(
+        'missing.prompt.md: Missing YAML frontmatter',
+      );
+      expect(() => compile('---\nname: Broken', 'a.prompt.md')).toThrow('a.prompt.md: Unclosed YAML frontmatter');
+      expect(() => compile('---', 'b.prompt.md')).toThrow('b.prompt.md: Unclosed YAML frontmatter');
+      expect(() => compile('---\n{ invalid\n---\nbody', 'c.prompt.md')).toThrow(/^c\.prompt\.md:/);
+      expect(() => compile('---\n- item\n---\nbody', 'd.prompt.md')).toThrow(
+        'd.prompt.md: YAML frontmatter must be a mapping object',
+      );
+      expect(() => compile('---\n"scalar"\n---\nbody', 'e.prompt.md')).toThrow(
+        'e.prompt.md: YAML frontmatter must be a mapping object',
+      );
+    });
+
+    it.concurrent('should reject missing name, template key, unknown keys, and invalid field values in frontmatter', () => {
+      const missingName = '---\nversion: 1\n---\nbody';
+      const emptyFrontmatter = '---\n---\nbody';
+      const commentOnly = '---\n# comment only\n---\nbody';
+      const duplicateKey = '---\nname: First\nname: Second\n---\nbody';
+      const withTemplate = '---\nname: Bad\ntemplate: inline\n---\nbody';
+      const unknownKey = '---\nname: Bad\nvariable:\n  who: string\n---\nbody';
+      const emptyName = '---\nname: ""\n---\nbody';
+      const nullName = '---\nname:\n---\nbody';
+      const badVersion = '---\nname: Bad\nversion: 0\n---\nbody';
+      const badVariables = '---\nname: Bad\nvariables: []\n---\nbody';
+
+      expect(() => compile(missingName, 'missing-name.prompt.md')).toThrow(/^missing-name\.prompt\.md:/);
+      expect(() => compile(emptyFrontmatter, 'empty.prompt.md')).toThrow(/^empty\.prompt\.md:/);
+      expect(() => compile(commentOnly, 'comment.prompt.md')).toThrow(/^comment\.prompt\.md:/);
+      expect(() => compile(duplicateKey, 'dup.prompt.md')).toThrow(/^dup\.prompt\.md:/);
+      expect(() => compile(withTemplate, 'a.prompt.md')).toThrow(
+        'a.prompt.md: Frontmatter must not define "template"; use the Markdown body instead',
+      );
+      expect(() => compile(unknownKey, 'b.prompt.md')).toThrow(/^b\.prompt\.md:/);
+      expect(() => compile(emptyName, 'c.prompt.md')).toThrow(/^c\.prompt\.md:/);
+      expect(() => compile(nullName, 'd.prompt.md')).toThrow(/^d\.prompt\.md:/);
+      expect(() => compile(badVersion, 'e.prompt.md')).toThrow(/^e\.prompt\.md:/);
+      expect(() => compile(badVariables, 'f.prompt.md')).toThrow(/^f\.prompt\.md:/);
+    });
+
+    it.concurrent('should reject undeclared Handlebars paths and cyclic YAML anchors in Markdown prompts', () => {
+      const undeclared = '---\nname: BadBody\n---\nHello {{missing}}';
+      const cyclic = ['---', 'name: Cyclic', 'variables:', '  node: &node', '    next: *node', '---', 'Hello'].join(
+        '\n',
+      );
+
+      expect(() => compile(undeclared, 'bad.prompt.md')).toThrow('bad.prompt.md: Undeclared path: missing');
+      expect(() => compile(cyclic, 'cyclic.prompt.md')).toThrow(
+        'cyclic.prompt.md: Circular variable definition at variables.node.next',
+      );
+    });
+  });
+
+  describe('Parser Registry', () => {
+    class StubParser implements PromptParser {
+      readonly id: string;
+      readonly extensions: readonly string[];
+
+      constructor(id: string, extensions: readonly string[]) {
+        this.id = id;
+        this.extensions = extensions;
+      }
+
+      parse(): { readonly mode: 'single'; readonly entry: Record<string, unknown> } {
+        return { mode: 'single', entry: { name: this.id, template: this.id } };
+      }
+    }
+
+    it.concurrent('should reject unsupported file extensions', () => {
+      expect(() => compile('hello', 'sample.prompt.txt')).toThrow('sample.prompt.txt: Unsupported prompt format');
+    });
+
+    it.concurrent('should resolve bare extensions case-insensitively and delegate via PromptCompiler', () => {
+      const parser = new StubParser('custom', ['.txt']);
+      const registry = new ParserRegistry([parser]);
+      const compiler = new PromptCompiler(registry);
+
+      expect(registry.resolve('GUIDE.PROMPT.TXT')).toBe(parser);
+      expect(registry.resolve('notes.txt')).toBe(parser);
+      expect(compiler.compile('', 'GUIDE.PROMPT.TXT').declaration).toContain('readonly name: "custom";');
+      expect(compile('', 'notes.txt', registry).declaration).toContain('readonly name: "custom";');
+    });
+
+    it.concurrent('should reject empty, compound, malformed, and duplicate extensions', () => {
+      const mdParser = new StubParser('md', ['.md']);
+
+      expect(() => new ParserRegistry([new StubParser('empty', [])])).toThrow('must declare at least one extension');
+      expect(() => new ParserRegistry([new StubParser('bad', ['md'])])).toThrow('Invalid parser extension "md"');
+      expect(() => new ParserRegistry([new StubParser('compound', ['.prompt.md'])])).toThrow(
+        'Invalid parser extension ".prompt.md"',
+      );
+      expect(() => new ParserRegistry([mdParser, new StubParser('dup', ['.MD'])])).toThrow(
+        'Duplicate parser extension ".MD"',
       );
     });
   });

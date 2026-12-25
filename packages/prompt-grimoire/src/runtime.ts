@@ -3,7 +3,7 @@ import type { ZodMiniType } from 'zod/mini';
 import Handlebars from 'handlebars/runtime.js';
 import { array, boolean, nullish, number, object, string, unknown } from 'zod/mini';
 
-import type { TemplateDefinition } from './emit';
+import type { TemplateDefinition } from './ir';
 import type { Shape } from './shape';
 import type { TemplateSpec } from './template';
 

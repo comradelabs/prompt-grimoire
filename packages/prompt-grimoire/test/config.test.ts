@@ -10,6 +10,8 @@ describe('Config', () => {
     it.concurrent('should apply default root, outDir, include, and exclude values relative to base', ({ tmpDir }) => {
       const config = resolveConfig({}, tmpDir);
 
+      expect(DEFAULT_INCLUDE).toBe('**/*.prompt.{yml,yaml,md}');
+      expect(DEFAULT_EXCLUDES).toEqual(['**/node_modules', '**/.git', '**/.github']);
       expect(config).toEqual({
         root: tmpDir,
         outDir: path.join(tmpDir, DEFAULT_OUT_DIR),

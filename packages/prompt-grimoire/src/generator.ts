@@ -66,6 +66,21 @@ function getArtifactPaths(root: string, outDir: string, file: string): [output: 
   return [`${target}.mjs`, `${stem}.d${extension}.ts`];
 }
 
+function isExcluded(relative: string, exclude: readonly string[]): boolean {
+  const segments = relative.split('/');
+  let prefix = '';
+
+  for (const segment of segments) {
+    prefix = prefix === '' ? segment : `${prefix}/${segment}`;
+
+    if (exclude.some((pattern) => path.posix.matchesGlob(prefix, pattern))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function generator(options: PromptOptions = {}, base = process.cwd()): Generator {
   const config = resolveConfig(options, base);
   const { root, outDir, include, exclude } = config;
@@ -79,7 +94,7 @@ export function generator(options: PromptOptions = {}, base = process.cwd()): Ge
 
     const relative = toPosixPath(path.relative(root, resolved));
 
-    if (relative.split('/').includes('node_modules')) {
+    if (isExcluded(relative, exclude)) {
       return false;
     }
 
