@@ -8,18 +8,48 @@ export abstract class PromptEmitter<TCompiled> {
     return `const ${binding} = createTemplate(${JSON.stringify(definition)}, ${spec});`;
   }
 
-  protected static emitEntryDeclaration({ binding, definition }: CompiledPromptEntry): string[] {
-    const { name, version, schema } = definition;
-    const allFieldsOptional = Object.values(schema.fields).every((field) => field.optional);
-    const paramSuffix = allFieldsOptional ? '?' : '';
+  protected static emitRuntimeTypeImport(entries: readonly CompiledPromptEntry[]): string {
+    const types: string[] = [];
+
+    if (entries.some((entry) => entry.definition.output === undefined)) {
+      types.push('CompiledPrompt');
+    }
+
+    if (entries.some((entry) => entry.definition.output !== undefined)) {
+      types.push('StructuredCompiledPrompt');
+    }
+
+    return `import type { ${types.join(', ')} } from 'prompt-grimoire/runtime';`;
+  }
+
+  protected static emitEntryDeclaration(
+    { binding, definition }: CompiledPromptEntry,
+    inputType: string,
+    outputType?: string,
+  ): string[] {
+    const { name, version } = definition;
+    const baseType =
+      outputType !== undefined
+        ? `StructuredCompiledPrompt<${inputType}, ${outputType}>`
+        : `CompiledPrompt<${inputType}>`;
 
     return [
-      `declare const ${binding}: {`,
+      `declare const ${binding}: ${baseType} & {`,
       `  readonly name: ${JSON.stringify(name)};`,
       `  readonly version: ${version};`,
-      `  render(data${paramSuffix}: ${PromptEmitter.printType(schema)}): string;`,
       '};',
     ];
+  }
+
+  protected static formatJsDoc(description: string): string {
+    const escaped = description.replaceAll('*/', '*\\/');
+    const lines = escaped.replaceAll('\r\n', '\n').split('\n');
+
+    if (lines.length === 1) {
+      return `/** ${lines[0]} */`;
+    }
+
+    return ['/**', ...lines.map((line) => (line === '' ? ' *' : ` * ${line}`)), ' */'].join('\n');
   }
 
   protected static printType(shape: Shape | null): string {
@@ -27,20 +57,35 @@ export abstract class PromptEmitter<TCompiled> {
       return 'unknown';
     }
 
-    if (shape.kind === 'array') {
-      return `Array<${PromptEmitter.printType(shape.item)}>`;
+    const baseType = PromptEmitter.printBaseType(shape);
+    return shape.nullable ? `${baseType} | null` : baseType;
+  }
+
+  private static printBaseType(shape: Shape): string {
+    switch (shape.kind) {
+      case 'integer':
+        return 'number';
+      case 'string':
+      case 'number':
+      case 'boolean':
+        return shape.kind;
+      case 'enum':
+        return shape.values.map((value) => JSON.stringify(value)).join(' | ');
+      case 'array':
+        return `Array<${PromptEmitter.printType(shape.item)}>`;
+      case 'object': {
+        const members = Object.entries(shape.fields).map(([name, field]) => {
+          const fieldType = PromptEmitter.printType(field.shape);
+          const optionalType = field.shape.nullable ? fieldType : `${fieldType} | null`;
+          const property = field.optional ? `${name}?: ${optionalType}` : `${name}: ${fieldType}`;
+          const doc =
+            field.shape.description !== undefined ? `${PromptEmitter.formatJsDoc(field.shape.description)} ` : '';
+          return `${doc}${property}`;
+        });
+
+        return members.length > 0 ? `{ ${members.join('; ')} }` : 'Record<string, never>';
+      }
     }
-
-    if (shape.kind !== 'object') {
-      return shape.kind;
-    }
-
-    const members = Object.entries(shape.fields).map(([name, field]) => {
-      const fieldType = PromptEmitter.printType(field.shape);
-      return field.optional ? `${name}?: ${fieldType} | null` : `${name}: ${fieldType}`;
-    });
-
-    return members.length > 0 ? `{ ${members.join('; ')} }` : 'Record<string, never>';
   }
 
   emit(compiled: TCompiled): CompileResult {
@@ -62,7 +107,21 @@ export class SinglePromptEmitter extends PromptEmitter<CompiledPromptEntry> {
   }
 
   protected emitDeclaration(entry: CompiledPromptEntry): string {
-    return [...PromptEmitter.emitEntryDeclaration(entry), `export default ${entry.binding};`].join('\n');
+    const { schema, output } = entry.definition;
+    const lines = [
+      PromptEmitter.emitRuntimeTypeImport([entry]),
+      `export type Input = ${PromptEmitter.printType(schema)};`,
+    ];
+    let outputType: string | undefined;
+
+    if (output) {
+      outputType = 'Output';
+      lines.push(`export type Output = ${PromptEmitter.printType(output)};`);
+    }
+
+    lines.push(...PromptEmitter.emitEntryDeclaration(entry, 'Input', outputType), `export default ${entry.binding};`);
+
+    return lines.join('\n');
   }
 }
 
@@ -81,10 +140,24 @@ export class CollectionPromptEmitter extends PromptEmitter<readonly NamedCompile
   }
 
   protected emitDeclaration(entries: readonly NamedCompiledPromptEntry[]): string {
-    const lines: string[] = [];
+    const lines = [PromptEmitter.emitRuntimeTypeImport(entries)];
 
     for (const entry of entries) {
-      lines.push(...PromptEmitter.emitEntryDeclaration(entry), `export { ${entry.binding} as ${entry.key} };`);
+      const { schema, output } = entry.definition;
+      const inputType = `${entry.typePrefix}Input`;
+      let outputType: string | undefined;
+
+      lines.push(`export type ${inputType} = ${PromptEmitter.printType(schema)};`);
+
+      if (output) {
+        outputType = `${entry.typePrefix}Output`;
+        lines.push(`export type ${outputType} = ${PromptEmitter.printType(output)};`);
+      }
+
+      lines.push(
+        ...PromptEmitter.emitEntryDeclaration(entry, inputType, outputType),
+        `export { ${entry.binding} as ${entry.key} };`,
+      );
     }
 
     const defaultMembers = entries.map(({ key, binding }) => `readonly ${key}: typeof ${binding}`);

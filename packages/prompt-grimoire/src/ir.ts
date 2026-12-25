@@ -10,6 +10,7 @@ export interface TemplateDefinition {
   name: string;
   version: number;
   schema: ObjectShape;
+  output?: ObjectShape;
 }
 
 export interface CompiledPromptEntry {
@@ -20,6 +21,7 @@ export interface CompiledPromptEntry {
 
 export interface NamedCompiledPromptEntry extends CompiledPromptEntry {
   readonly key: string;
+  readonly typePrefix: string;
 }
 
 export interface SingleParsedPrompt {

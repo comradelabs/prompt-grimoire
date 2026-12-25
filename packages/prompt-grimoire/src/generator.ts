@@ -3,11 +3,28 @@ import { glob, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { PromptOptions, ResolvedConfig } from './config';
+import type {
+  CompiledPrompt,
+  InferInput,
+  InferOutput,
+  OutputParseResult,
+  OutputSchema,
+  StructuredCompiledPrompt,
+} from './runtime';
 
 import { compile } from './compiler';
 import { GENERATED_BANNER, isInside, resolveConfig, toPosixPath } from './config';
 
-export type { PromptOptions, ResolvedConfig };
+export type {
+  CompiledPrompt,
+  InferInput,
+  InferOutput,
+  OutputParseResult,
+  OutputSchema,
+  PromptOptions,
+  ResolvedConfig,
+  StructuredCompiledPrompt,
+};
 
 export interface EmitResult {
   code: string;

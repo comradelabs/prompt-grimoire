@@ -13,18 +13,19 @@ Templates are checked and precompiled with Handlebars at build time, with lightw
 [![CI](https://github.com/comradelabs/prompt-grimoire/actions/workflows/code-quality.yml/badge.svg?branch=main)](https://github.com/comradelabs/prompt-grimoire/actions/workflows/code-quality.yml)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.18-6b34db)](https://nodejs.org/)
 
-[Quick Start](#quick-start) · [Installation](#installation) · [Usage](#usage) · [Bundler Adapters](#bundler-adapters) · [CLI](#cli) · [Configuration](#configuration--options) · [Contributing](#contributing)
+[Quick Start](#quick-start) · [Installation](#installation) · [Usage](#usage) · [Structured Output](#structured-output) · [Bundler Adapters](#bundler-adapters) · [CLI](#cli) · [Configuration](#configuration--options) · [Contributing](#contributing)
 
 </div>
 
 ---
 
-`prompt-grimoire` lets you author prompts in YAML or Markdown alongside a lightweight variable schema and import them straight into TypeScript or JavaScript as ready-to-call functions:
+`prompt-grimoire` lets you author prompts in YAML or Markdown alongside lightweight variable and structured output schemas and import them straight into TypeScript or JavaScript as ready-to-call functions:
 
 - **Build-time precompilation** — templates are parsed, validated, and precompiled with Handlebars during the build. The published ESM renderer (`prompt-grimoire/runtime`) imports only `handlebars/runtime.js` and `zod/mini`; the Handlebars compiler never ships to your app bundle.
-- **Generated TypeScript declarations** — emits `.d.yml.ts` / `.d.yaml.ts` / `.d.md.ts` files mirroring your source tree so every imported prompt has exact parameter and return types.
+- **Generated TypeScript declarations** — emits `.d.yml.ts` / `.d.yaml.ts` / `.d.md.ts` files mirroring your source tree so every imported prompt has exact input and output types, including direct type exports and `InferInput` / `InferOutput` helpers.
 - **Compile-time template validation** — catches undeclared variable paths, invalid block helpers, unsupported constructs, cyclic YAML anchors, and invalid/duplicate field names before runtime.
-- **Runtime input validation** — validates arguments on every `render()` call with `zod/mini` and throws a `TypeError` prefixed with the template name (with the Zod error attached as `cause`).
+- **Runtime input & output validation** — validates `render()` arguments and structured LLM outputs (`outputSchema.parse()` / `safeParse()`) with `zod/mini`, throwing a `TypeError` prefixed with the template name (with the Zod error attached as `cause`).
+- **Structured output & Standard Schema v1** — optional `output` schemas emit JSON Schema and are fully compliant with [Standard Schema v1](https://standardschema.dev/) and [Standard JSON Schema v1](https://standardschema.dev/json-schema) (`draft-2020-12`, `draft-07`, and `openapi-3.0`) for zero-wrapper compatibility with Vercel AI SDK and direct use with OpenAI, Anthropic, and Google GenAI.
 - **Isolated & unescaped rendering** — runs on a dedicated `Handlebars.create()` instance so host mutations cannot affect prompt output, and preserves text verbatim without HTML escaping.
 - **Multi-bundler support** — ships adapters for Vite, esbuild, Rolldown, Rollup, Webpack, Rspack, Rsbuild, Farm, and Bun, plus a CLI and programmatic generator API.
 
@@ -161,12 +162,13 @@ staticNotice:
 | --- | --- | --- |
 | `name` | Yes | Non-empty display name used in metadata (`prompt.name`) and validation errors. |
 | `version` | No | Positive integer (`>= 1`), defaults to `1`. Exposed as `prompt.version`. |
-| `variables` | No | Variable schema object. Omit (or pass `{}`) for static prompts without parameters. |
+| `variables` | No | Input variable schema object. Omit (or pass `{}`) for static prompts without parameters. |
+| `output` | No | Structured output schema object (same schema syntax as `variables`). Exposes `prompt.outputSchema` with JSON Schema, runtime parsing, and Standard Schema v1 support. |
 | `template` | YAML: Yes / Markdown: Disallowed | Handlebars template string. In `.prompt.md`, the Markdown body is the template and `template` is rejected in frontmatter. |
 
 #### Markdown Format (`.prompt.md`)
 
-Each `.prompt.md` file defines a single prompt exported as `export default`, with required YAML frontmatter (declaring `name`, plus optional `version` and `variables`) followed by the Markdown/Handlebars template body.
+Each `.prompt.md` file defines a single prompt exported as `export default`, with required YAML frontmatter (declaring `name`, plus optional `version`, `variables`, and `output`) followed by the Markdown/Handlebars template body.
 
 ```markdown
 ---
@@ -197,20 +199,28 @@ const text = codeReview.render({
 - `**/.github` is excluded by default so GitHub Copilot `.github/prompts/*.prompt.md` files are not compiled.
 - If your bundler configures a generic Markdown loader (such as a `/\.md$/` rule for MDX or raw imports), exclude `/\.prompt\.md$/` from that loader so `prompt-grimoire` handles `.prompt.md` files cleanly.
 
-#### Supported Variable Types
+#### Schema Syntax (`variables` and `output`)
+
+Both `variables` and `output` share the same declarative schema syntax:
 
 | YAML Syntax | TypeScript Type | Notes |
 | --- | --- | --- |
 | `field: string` | `string` | Primitive string |
 | `field: number` | `number` | Primitive number (`NaN` rejected) |
+| `field: integer` | `number` | Integer (`zod/mini` `int()`, JSON Schema `type: "integer"`) |
 | `field: boolean` | `boolean` | Primitive boolean |
-| `field?: T` | `field?: T \| null` | Optional and nullable (`undefined` or `null`) |
-| `field: { a: string }` | `{ a: string }` | Nested object (arbitrary depth) |
+| `field?: T` | `field?: T \| null` | Optional and nullable (`undefined` or `null`); omitted from JSON Schema `required` |
+| `field: { $type: T, $nullable: true }` | `field: T \| null` | Required and nullable (`null` allowed, `undefined`/missing rejected); **included in JSON Schema `required`** — ideal for OpenAI Structured Outputs (`strict: true`). Also works on `$enum`, arrays, array items, and objects |
+| `field: { $enum: [a, b] }` | `'a' \| 'b'` | Non-empty unique list of string, number, or boolean literals |
+| `field: { $type: T, $description: '...' }` | `T` | Descriptor attaching `$description` (and/or `$nullable`) to a primitive or array (`$type` cannot be an object; put `$description` / `$nullable` alongside object fields) |
+| `field: { a: string }` | `{ a: string }` | Nested object (arbitrary depth); accepts sibling `$description` and `$nullable` |
 | `field: [string]` or `- name: string` | `Array<T>` | Typed array (at most one item shape) |
 | `field: []` | `Array<unknown>` | Untyped array |
-| *(omitted or `{}`)* | `data?: Record<string, never>` | `render()` can be called with no arguments |
+| *(omitted or `{}`)* | `Record<string, never>` | For `variables`, `render()` can be called with no arguments |
 
-Non-cyclic YAML anchors (`&anchor` / `*anchor`) are supported for reusing shapes; cyclic anchors fail compilation.
+- `$description` is emitted as JSDoc on generated TypeScript properties and as `description` in JSON Schema.
+- Use `field?` when a key may be omitted, and `$nullable: true` when a key must always be present but its value may be `null` (as required by OpenAI Structured Outputs `strict: true`).
+- Non-cyclic YAML anchors (`&anchor` / `*anchor`) are supported for reusing shapes; cyclic anchors fail compilation.
 
 #### Supported Template Syntax
 
@@ -227,17 +237,192 @@ At build time, `prompt-grimoire` parses each template into a Handlebars AST, val
 
 #### Runtime API
 
-Every exported prompt object has the following shape:
+Every exported prompt object has the following shape (with `outputSchema` present when `output` is declared):
 
 ```ts
-interface CompiledPrompt<TData> {
+interface CompiledPrompt<TInput = Record<string, never>> {
   readonly name: string;
   readonly version: number;
-  render(data: TData): string;
+  render(data: TInput): string;
 }
+
+interface StructuredCompiledPrompt<
+  TInput = Record<string, never>,
+  TOutput = unknown,
+> extends CompiledPrompt<TInput> {
+  readonly outputSchema: OutputSchema<TOutput>;
+}
+
+interface OutputSchema<TOutput = unknown> {
+  readonly jsonSchema: Readonly<Record<string, unknown>>;
+  parse(data: unknown): TOutput;
+  safeParse(data: unknown): OutputParseResult<TOutput>;
+  readonly '~standard': StandardProps<TOutput>;
+}
+
+type OutputParseResult<TOutput> =
+  | { readonly success: true; readonly data: TOutput }
+  | { readonly success: false; readonly error: TypeError };
 ```
 
-When all fields are optional (or `variables` is omitted), `data` is optional (`render(data?: ...)`). Passing invalid input throws a `TypeError` whose message starts with `<name>:` and whose `cause` is the underlying Zod error.
+When all `variables` fields are optional (or `variables` is omitted), `data` is optional (`render(data?: ...)`). Passing invalid input to `render()` or invalid data to `outputSchema.parse()` throws a `TypeError` whose message starts with `<name>:` and whose `cause` is the underlying Zod error.
+
+### Structured Output
+
+Add an `output` schema to any `.prompt.md` or `.prompt.yml` entry to define the expected structure of an LLM response alongside the prompt itself.
+
+#### Markdown (`.prompt.md`)
+
+```markdown
+---
+name: Summary
+version: 1
+variables:
+  topic: string
+output:
+  $description: Structured meeting summary
+  headline:
+    $type: string
+    $description: One-sentence summary of the discussion
+  sentiment:
+    $enum: [positive, neutral, negative]
+    $description: Overall tone of the meeting
+  actionCount:
+    $type: integer
+    $description: Number of follow-up actions identified
+  decisions:
+    $type: [string]
+    $description: Key decisions made during the discussion
+  nextMeeting:
+    $type: string
+    $nullable: true
+    $description: Next scheduled meeting date, or null if none
+---
+# {{topic}}
+
+Summarize key decisions.
+```
+
+#### YAML (`.prompt.yml`)
+
+```yaml
+code_review:
+  name: Code Review
+  version: 1
+  variables:
+    language: string
+    diff: string
+  output:
+    approved: boolean
+    severity:
+      $enum: [low, medium, high]
+    comments:
+      - line: integer
+        message: string
+        suggestion?: string
+  template: |
+    Review this {{language}} diff:
+    {{diff}}
+```
+
+#### Generated Types
+
+`prompt-grimoire` exports generated input and output types directly from each prompt module:
+
+- **`.prompt.md`**: exports `Input` and (when `output` is declared) `Output`.
+- **`.prompt.yml` / `.prompt.yaml`**: exports PascalCase `${Key}Input` and `${Key}Output` for each entry (for example, `code_review` exports `CodeReviewInput` and `CodeReviewOutput`).
+
+```ts
+import summary, { type Input as SummaryInput, type Output as SummaryOutput } from './summary.prompt.md';
+import { code_review, type CodeReviewInput, type CodeReviewOutput } from './review.prompt.yml';
+```
+
+You can also derive types from any compiled prompt reference with `InferInput<T>` and `InferOutput<T>` exported from `prompt-grimoire` (and `prompt-grimoire/runtime`):
+
+```ts
+import type { InferInput, InferOutput } from 'prompt-grimoire';
+import summary from './summary.prompt.md';
+
+type SummaryInput = InferInput<typeof summary>;
+type SummaryOutput = InferOutput<typeof summary>;
+```
+
+#### Parsing & JSON Schema
+
+Every prompt with an `output` block exposes `prompt.outputSchema`:
+
+- `outputSchema.jsonSchema` — returns a fresh plain JSON Schema object (`type: "object"`, `properties`, `required`, `additionalProperties: false`, `description`, and nullable fields).
+- `outputSchema.parse(data)` — validates `data` with `zod/mini` and returns typed `TOutput`, or throws a `TypeError` prefixed with `<name>:` (with the Zod error as `cause`).
+- `outputSchema.safeParse(data)` — returns `{ success: true, data }` or `{ success: false, error }` without throwing.
+- `outputSchema['~standard']` — fully compliant with [Standard Schema v1](https://standardschema.dev/) (`validate`) and [Standard JSON Schema v1](https://standardschema.dev/json-schema) (`jsonSchema.input` / `jsonSchema.output`), supporting `'draft-2020-12'`, `'draft-07'`, and `'openapi-3.0'` (emitting `nullable: true` for OpenAPI 3.0 and `type: [T, 'null']` for JSON Schema drafts).
+
+#### LLM SDK Integration
+
+Because `outputSchema` implements Standard Schema v1 and Standard JSON Schema v1 and exposes a plain `jsonSchema` object, it integrates directly with major LLM SDKs without wrapper adapters:
+
+**Vercel AI SDK** (zero-wrapper via `~standard`):
+
+```ts
+import { generateText, Output } from 'ai';
+import summary from './summary.prompt.md';
+
+const { output } = await generateText({
+  model,
+  prompt: summary.render({ topic: 'Q3 Roadmap' }),
+  output: Output.object({ schema: summary.outputSchema }),
+});
+```
+
+**OpenAI** (works with `strict: true` when nullable fields use `$nullable: true`):
+
+```ts
+import summary from './summary.prompt.md';
+
+const response = await openai.chat.completions.create({
+  model: 'gpt-4o',
+  messages: [{ role: 'user', content: summary.render({ topic: 'Q3 Roadmap' }) }],
+  response_format: {
+    type: 'json_schema',
+    json_schema: { name: 'summary', strict: true, schema: summary.outputSchema.jsonSchema },
+  },
+});
+
+const result = summary.outputSchema.parse(JSON.parse(response.choices[0].message.content ?? '{}'));
+```
+
+**Anthropic**:
+
+```ts
+import summary from './summary.prompt.md';
+
+const response = await anthropic.messages.create({
+  model: 'claude-sonnet-4-20250514',
+  max_tokens: 1024,
+  messages: [{ role: 'user', content: summary.render({ topic: 'Q3 Roadmap' }) }],
+  output_config: {
+    format: { type: 'json_schema', schema: summary.outputSchema.jsonSchema },
+  },
+});
+
+const result = summary.outputSchema.parse(JSON.parse(response.content[0].text));
+```
+
+**Google GenAI**:
+
+```ts
+import summary from './summary.prompt.md';
+
+const response = await ai.models.generateContent({
+  model: 'gemini-2.5-flash',
+  contents: summary.render({ topic: 'Q3 Roadmap' }),
+  config: {
+    responseMimeType: 'application/json',
+    responseJsonSchema: summary.outputSchema.jsonSchema,
+  },
+});
+
+const result = summary.outputSchema.parse(JSON.parse(response.text ?? '{}'));
+```
 
 ### Bundler Adapters
 

@@ -52,3 +52,19 @@ helperNames:
       tag: string
     tags: [string]
   template: '{{log}}|{{lookup}}|{{with}}|{{this.each}}|{{meta}}|{{tags}}'
+
+code_review:
+  name: Structured Code Review
+  version: 1
+  variables:
+    diff: string
+  output:
+    approved: boolean
+    score: integer
+    severity:
+      $enum: [low, medium, high]
+    comments?:
+      - file: string
+        line: integer
+        message: string
+  template: 'Review diff: {{diff}}'

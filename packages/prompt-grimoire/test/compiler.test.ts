@@ -116,7 +116,8 @@ describe('compile', () => {
 
       const result = doCompile(doc);
 
-      expect(result.declaration).toContain('render(data?: Record<string, never>): string;');
+      expect(result.declaration).toContain('export type EntryInput = Record<string, never>;');
+      expect(result.declaration).toContain('declare const t0: CompiledPrompt<EntryInput> & {');
     });
   });
 
@@ -149,7 +150,7 @@ entry:
   template: 'ok'
 `;
 
-      expect(() => doCompile(source)).toThrow('Circular variable definition at variables.node.next');
+      expect(() => doCompile(source)).toThrow('Circular schema definition at variables.node.next');
     });
 
     it.concurrent('should reject cyclic YAML anchors inside array shapes', () => {
@@ -163,17 +164,17 @@ entry:
   template: 'ok'
 `;
 
-      expect(() => doCompile(source)).toThrow('Circular variable definition at variables.items[]');
+      expect(() => doCompile(source)).toThrow('Circular schema definition at variables.items[]');
     });
 
     it.concurrent('should reject unsupported primitive names and null shapes', () => {
       const nullShape = definePromptDocumentMock({ entry: definePromptEntryMock({ variables: { x: null } }) });
       const unknownPrimitive = definePromptDocumentMock({
-        entry: definePromptEntryMock({ variables: { rows: [{ id: 'integer' }] } }),
+        entry: definePromptEntryMock({ variables: { rows: [{ id: 'float' }] } }),
       });
 
-      expect(() => doCompile(nullShape)).toThrow('Invalid variable shape at variables.x');
-      expect(() => doCompile(unknownPrimitive)).toThrow('Invalid variable shape at variables.rows[].id');
+      expect(() => doCompile(nullShape)).toThrow('Invalid schema shape at variables.x');
+      expect(() => doCompile(unknownPrimitive)).toThrow('Invalid schema shape at variables.rows[].id');
     });
 
     it.concurrent('should reject array definitions with more than one item shape', () => {
@@ -181,7 +182,7 @@ entry:
         entry: definePromptEntryMock({ variables: { x: ['string', 'number'] } }),
       });
 
-      expect(() => doCompile(doc)).toThrow('Array variable at variables.x must declare at most one item shape');
+      expect(() => doCompile(doc)).toThrow('Array schema at variables.x must declare at most one item shape');
     });
 
     it.concurrent('should reject invalid, reserved, and duplicate field names with specific messages', () => {
@@ -356,12 +357,151 @@ entry:
 
       const { declaration } = doCompile(doc);
 
-      expect(declaration).toContain('render(data?: Record<string, never>): string;');
-      expect(declaration).toContain('render(data?: { items?: Array<unknown> | null }): string;');
-      expect(declaration).toContain('render(data: { title: string; rows: Array<{ id: number }> }): string;');
+      expect(declaration).toContain("import type { CompiledPrompt } from 'prompt-grimoire/runtime';");
+      expect(declaration).toContain('export type EmptyInput = Record<string, never>;');
+      expect(declaration).toContain('export type OptionalInput = { items?: Array<unknown> | null };');
+      expect(declaration).toContain('export type ReportInput = { title: string; rows: Array<{ id: number }> };');
+      expect(declaration).toContain('declare const t0: CompiledPrompt<EmptyInput> & {');
       expect(declaration).toContain(
         'declare const prompts: { readonly empty: typeof t0; readonly optional: typeof t1; readonly report: typeof t2 };',
       );
+    });
+
+    it.concurrent('should emit structured output types, JSDoc comments, integer, and escaped enum literals in collection mode', () => {
+      const doc = {
+        code_review: definePromptEntryMock({
+          name: 'Code Review',
+          variables: {
+            limit: 'integer',
+            mode: { $enum: ['fast', 'deep'] },
+          },
+          output: {
+            score: { $type: 'integer', $description: 'Review score /* 0..100 */' },
+            severity: { $enum: ['low', 'he said "hi"\nnow', 1, true], $description: 'Line 1\nLine 2' },
+            'note?': 'string',
+          },
+          template: '{{mode}} ({{limit}})',
+        }),
+        plain: defineEmptyPromptEntryMock({ name: 'Plain', template: 'hi' }),
+      };
+
+      const { code, declaration } = doCompile(doc);
+
+      expect(code).toContain('"output":');
+      expect(declaration).toContain(
+        "import type { CompiledPrompt, StructuredCompiledPrompt } from 'prompt-grimoire/runtime';",
+      );
+      expect(declaration).toContain('export type CodeReviewInput = { limit: number; mode: "fast" | "deep" };');
+      expect(declaration).toContain(
+        'export type CodeReviewOutput = { /** Review score /* 0..100 *\\/ */ score: number; /**\n * Line 1\n * Line 2\n */ severity: "low" | "he said \\"hi\\"\\nnow" | 1 | true; note?: string | null };',
+      );
+      expect(declaration).toContain(
+        'declare const t0: StructuredCompiledPrompt<CodeReviewInput, CodeReviewOutput> & {',
+      );
+      expect(declaration).toContain('export type PlainInput = Record<string, never>;');
+      expect(declaration).toContain('declare const t1: CompiledPrompt<PlainInput> & {');
+    });
+
+    it.concurrent('should reject collection export keys that collide on generated PascalCase type names', () => {
+      const samePrefix = {
+        code_review: defineEmptyPromptEntryMock({ name: 'First' }),
+        codeReview: defineEmptyPromptEntryMock({ name: 'Second' }),
+      };
+      const collidesWithExport = {
+        foo: defineEmptyPromptEntryMock({ name: 'First' }),
+        FooInput: defineEmptyPromptEntryMock({ name: 'Second' }),
+      };
+
+      expect(() => doCompile(samePrefix)).toThrow(
+        'sample.prompt.yml [codeReview]: Generated type name "CodeReviewInput" collides with template "code_review"',
+      );
+      expect(() => doCompile(collidesWithExport)).toThrow(
+        'sample.prompt.yml [foo]: Generated type name "FooInput" collides with template export "FooInput"',
+      );
+    });
+
+    it.concurrent('should derive valid PascalCase type prefixes for edge-case export keys', () => {
+      const doc = {
+        _123: defineEmptyPromptEntryMock({ name: 'Numeric' }),
+        $bar: defineEmptyPromptEntryMock({ name: 'Dollar' }),
+        ___: defineEmptyPromptEntryMock({ name: 'Underscores' }),
+        _leading: defineEmptyPromptEntryMock({ name: 'Leading' }),
+      };
+
+      const { declaration } = doCompile(doc);
+
+      expect(declaration).toContain('export type _123Input = Record<string, never>;');
+      expect(declaration).toContain('export type $barInput = Record<string, never>;');
+      expect(declaration).toContain('export type ___Input = Record<string, never>;');
+      expect(declaration).toContain('export type LeadingInput = Record<string, never>;');
+    });
+
+    it.concurrent('should validate integer, enum, and $nullable variables cleanly in Handlebars templates', () => {
+      const valid = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          variables: {
+            count: 'integer',
+            level: { $enum: ['a', 'b'] },
+            scores: ['integer'],
+            user: { $nullable: true, name: 'string' },
+            tags: { $type: ['string'], $nullable: true },
+          },
+          template:
+            '{{#if count}}{{level}}{{#each scores}}{{this}}{{/each}}{{#if user}}{{user.name}}{{/if}}{{#each tags}}{{this}}{{/each}}{{/if}}',
+        }),
+      });
+      const invalidEach = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          variables: { count: 'integer' },
+          template: '{{#each count}}{{this}}{{/each}}',
+        }),
+      });
+      const invalidField = definePromptDocumentMock({
+        entry: definePromptEntryMock({
+          variables: { level: { $enum: ['a', 'b'] } },
+          template: '{{level.length}}',
+        }),
+      });
+
+      expect(() => doCompile(valid)).not.toThrow();
+      expect(() => doCompile(invalidEach)).toThrow('each requires an array');
+      expect(() => doCompile(invalidField)).toThrow('Undeclared path: level.length');
+    });
+
+    it.concurrent('should emit $nullable types without duplicating | null on optional fields', () => {
+      const doc = {
+        strict: definePromptEntryMock({
+          name: 'Strict',
+          variables: {
+            note: { $type: 'string', $nullable: true },
+            'optNote?': { $type: 'string', $nullable: true },
+          },
+          output: {
+            reason: { $type: 'string', $nullable: true },
+            items: [{ $type: 'integer', $nullable: true }],
+            kind: { $enum: ['a', 'b'], $nullable: true },
+            meta: { $nullable: true, id: 'string' },
+            'both?': { $type: 'boolean', $nullable: true },
+          },
+          template: '{{note}}',
+        }),
+      };
+
+      const { declaration } = doCompile(doc);
+
+      expect(declaration).toContain('export type StrictInput = { note: string | null; optNote?: string | null };');
+      expect(declaration).toContain(
+        'export type StrictOutput = { reason: string | null; items: Array<number | null>; kind: "a" | "b" | null; meta: { id: string } | null; both?: boolean | null };',
+      );
+      expect(declaration).not.toContain('| null | null');
+    });
+
+    it.concurrent('should reject non-object output definitions', () => {
+      const arrayOutput = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), output: [] } });
+      const nullOutput = definePromptDocumentMock({ entry: { ...definePromptEntryMock(), output: null } });
+
+      expect(() => doCompile(arrayOutput)).toThrow('sample.prompt.yml [entry]:');
+      expect(() => doCompile(nullOutput)).toThrow('sample.prompt.yml [entry]:');
     });
   });
 
@@ -388,10 +528,45 @@ entry:
       expect(code).not.toContain('export {');
       expect(declaration).toBe(
         [
-          'declare const t0: {',
+          "import type { CompiledPrompt } from 'prompt-grimoire/runtime';",
+          'export type Input = { who: string };',
+          'declare const t0: CompiledPrompt<Input> & {',
           '  readonly name: "Greeting";',
           '  readonly version: 2;',
-          '  render(data: { who: string }): string;',
+          '};',
+          'export default t0;',
+        ].join('\n'),
+      );
+    });
+
+    it.concurrent('should compile a Markdown prompt with structured output as StructuredCompiledPrompt', () => {
+      const source = [
+        '---',
+        'name: Classify',
+        'version: 1',
+        'variables:',
+        '  text: string',
+        'output:',
+        '  sentiment:',
+        '    $enum: [positive, negative]',
+        '    $description: Sentiment label',
+        '  confidence: number',
+        '---',
+        '',
+        'Classify: {{text}}',
+      ].join('\n');
+
+      const { code, declaration } = compile(source, 'classify.prompt.md');
+
+      expect(code).toContain('"output":');
+      expect(declaration).toBe(
+        [
+          "import type { StructuredCompiledPrompt } from 'prompt-grimoire/runtime';",
+          'export type Input = { text: string };',
+          'export type Output = { /** Sentiment label */ sentiment: "positive" | "negative"; confidence: number };',
+          'declare const t0: StructuredCompiledPrompt<Input, Output> & {',
+          '  readonly name: "Classify";',
+          '  readonly version: 1;',
           '};',
           'export default t0;',
         ].join('\n'),
@@ -405,7 +580,8 @@ entry:
 
       expect(declaration).toContain('readonly name: "Static Guide";');
       expect(declaration).toContain('readonly version: 1;');
-      expect(declaration).toContain('render(data?: Record<string, never>): string;');
+      expect(declaration).toContain('export type Input = Record<string, never>;');
+      expect(declaration).toContain('declare const t0: CompiledPrompt<Input> & {');
       expect(code).toContain('# Heading\\n\\nAlways be concise.');
     });
 
@@ -496,7 +672,7 @@ entry:
 
       expect(() => compile(undeclared, 'bad.prompt.md')).toThrow('bad.prompt.md: Undeclared path: missing');
       expect(() => compile(cyclic, 'cyclic.prompt.md')).toThrow(
-        'cyclic.prompt.md: Circular variable definition at variables.node.next',
+        'cyclic.prompt.md: Circular schema definition at variables.node.next',
       );
     });
   });
